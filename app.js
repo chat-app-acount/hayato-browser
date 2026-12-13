@@ -9,7 +9,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STORE_KEY = "hayato-browser-v1";
 
-const APP_VERSION = "2.0";
+const APP_VERSION = "2.0.1";
 /* Bingは埋め込み可。Googleは igu=1 付きなら埋め込み可（2026-12-13実測）。
    DuckDuckGo/Yahoo! JAPANは埋め込み拒否のため外部で開く。 */
 const SEARCH_ENGINES = {
@@ -93,7 +93,14 @@ function loadState() {
     if (!raw) return defaultState();
     const parsed = JSON.parse(raw);
     const base = defaultState();
-    return { ...base, ...parsed, settings: { ...base.settings, ...(parsed.settings || {}) } };
+    const merged = { ...base, ...parsed, settings: { ...base.settings, ...(parsed.settings || {}) } };
+    /* v1の初期設定Google検索は埋め込み表示で確認画面になることがあるため、
+       一度だけBing（アプリ内表示が安定）へ移行する。以後の変更は尊重する。 */
+    if (!merged.settings.v2SearchMigrated) {
+      if (merged.settings.searchEngine === "google") merged.settings.searchEngine = "bing";
+      merged.settings.v2SearchMigrated = true;
+    }
+    return merged;
   } catch { return defaultState(); }
 }
 let saveTimer = null;

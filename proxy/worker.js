@@ -141,6 +141,12 @@ try{
 
 export function rewriteHtml(html, pageUrl, base) {
   let out = String(html);
+  if (out.length > 2500000) { // 巨大HTMLは軽量処理（base+クリック横取りのみ）
+    const bt = `<base href="${pageUrl.replace(/"/g, "&quot;")}">`;
+    out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (m) => m + bt) : bt + out;
+    const sc = injectionScript(base);
+    return /<\/body>/i.test(out) ? out.replace(/<\/body>/i, sc + "</body>") : out + sc;
+  }
   // 既存の <base> は取り除き、対象ページ基準の base を入れる
   out = out.replace(/<base\b[^>]*>/gi, "");
 
@@ -256,6 +262,9 @@ async function handle(request) {
     const css = await upstream.text();
     return new Response(rewriteCss(css, finalUrl, base), { status: upstream.status, headers: outHeaders });
   }
+  if (request.method === "GET" && upstream.ok && !outHeaders.has("set-cookie") &&
+      /(image\/|font\/|text\/css|javascript|application\/wasm)/.test(type))
+    outHeaders.set("Cache-Control", "public, max-age=86400");
   return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
 }
 

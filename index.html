@@ -1,518 +1,224 @@
 <!DOCTYPE html>
-<html lang="ja">
-<head>
+<html lang="ja"><head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Hayato Browser v2.1.1</title>
-<meta name="description" content="自分でカスタマイズ・改良できるブラウザ風アプリ v2.1.1。自前プロキシでどのサイトもこの中で開ける。検索・リーダー・ハヤトチャット内蔵。">
-<meta name="theme-color" content="#0f172a">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hayato Browser v2.2</title>
+<meta name="description" content="軽量ブラウザ風アプリ v2.2。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
+<meta name="theme-color" content="#10141c">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
-<style id="custom-css"></style>
-</head>
-<body>
+</head><body>
 <div id="app">
-
-  <!-- ===== タブバー ===== -->
-  <div id="tabbar" role="tablist" aria-label="タブ">
-    <div id="tabs"></div>
-    <button id="new-tab-btn" class="icon-btn" title="新しいタブ (Ctrl+T)" aria-label="新しいタブ">＋</button>
-    <div class="tabbar-spacer"></div>
-    <button id="playground-btn" class="icon-btn wide" title="コード実験場を開く" aria-label="コード実験場を開く">&lt;/&gt;</button>
-    <span class="version-badge" title="バージョン">v2.1.1</span>
-    <button id="palette-btn" class="icon-btn" title="コマンドパレット (Ctrl+K)" aria-label="コマンドパレット">⌘</button>
-    <button id="help-btn" class="icon-btn" title="ヘルプ・ショートカット" aria-label="ヘルプ">？</button>
-  </div>
-
-  <!-- ===== ツールバー ===== -->
-  <div id="toolbar">
-    <button id="back-btn" class="icon-btn" title="戻る (Alt+←)" aria-label="戻る">←</button>
-    <button id="forward-btn" class="icon-btn" title="進む (Alt+→)" aria-label="進む">→</button>
-    <button id="reload-btn" class="icon-btn" title="再読み込み" aria-label="再読み込み">⟳</button>
-    <button id="home-btn" class="icon-btn" title="ホーム" aria-label="ホーム">⌂</button>
-    <form id="address-form" autocomplete="off">
-      <span id="address-icon" aria-hidden="true">🔍</span>
-      <input id="address-bar" type="text" placeholder="URLを入力、または検索 (Ctrl+L)" aria-label="アドレスバー" spellcheck="false">
-      <button type="button" id="bookmark-toggle" class="icon-btn small" title="このページをブックマーク" aria-label="ブックマーク">☆</button>
-    </form>
-    <div id="address-suggest" class="hidden" role="listbox" aria-label="候補"></div>
-    <button id="reader-btn" class="icon-btn" title="リーダーモード（本文だけ読む）" aria-label="リーダーモード">📖</button>
-    <button id="proxy-btn" class="icon-btn" title="プロキシ表示の切替（サイトをこの中で開く）" aria-label="プロキシ表示切替">🛰</button>
-    <button id="split-btn" class="icon-btn" title="分割表示" aria-label="分割表示">◫</button>
-    <button id="external-btn" class="icon-btn" title="外部ブラウザで開く" aria-label="外部で開く">↗</button>
-    <div class="toolbar-group" role="group" aria-label="表示倍率">
-      <button id="zoom-out" class="icon-btn small" title="縮小" aria-label="縮小">−</button>
-      <button id="zoom-label" class="zoom-label" title="倍率をリセット" aria-label="倍率リセット">100%</button>
-      <button id="zoom-in" class="icon-btn small" title="拡大" aria-label="拡大">＋</button>
+ <div id="tabbar"><div id="tabs" role="tablist" aria-label="タブ"></div>
+  <button id="new-tab-btn" class="ib" title="新しいタブ (Ctrl+T)">＋</button><span class="sp"></span>
+  <span class="badge">v2.2</span>
+  <button id="palette-btn" class="ib" title="コマンド (Ctrl+K)">⌘</button>
+  <button id="help-btn" class="ib" title="ヘルプ">？</button></div>
+ <div id="toolbar">
+  <button id="back-btn" class="ib" title="戻る">←</button>
+  <button id="forward-btn" class="ib" title="進む">→</button>
+  <button id="reload-btn" class="ib" title="再読み込み">⟳</button>
+  <button id="home-btn" class="ib" title="ホーム">⌂</button>
+  <form id="address-form" autocomplete="off"><span aria-hidden="true">🔍</span>
+   <input id="address-bar" placeholder="URLを入力、または検索 (Ctrl+L)" aria-label="アドレスバー" spellcheck="false">
+   <button type="button" id="bookmark-toggle" class="ib sm" title="ブックマーク">☆</button></form>
+  <div id="address-suggest" class="hidden"></div>
+  <button id="reader-btn" class="ib" title="リーダー（本文だけ読む）">📖</button>
+  <button id="proxy-btn" class="ib" title="プロキシ表示切替">🛰</button>
+  <button id="external-btn" class="ib" title="外部で開く">↗</button>
+  <button id="bookmarks-btn" class="ib" title="ブックマーク">★</button>
+  <button id="history-btn" class="ib" title="履歴">🕘</button>
+  <button id="settings-btn" class="ib" title="設定">⚙</button>
+  <button id="panel-toggle" class="ptog">✦ ハヤト</button>
+ </div>
+ <div id="bookmark-bar"></div>
+ <div id="main">
+  <section id="content">
+   <div id="home-view" class="view"><div class="home">
+    <div id="clock-time">--:--</div><div id="clock-date"></div>
+    <form id="home-search-form" autocomplete="off">
+     <input id="home-search" placeholder="検索、またはURLを入力" aria-label="検索">
+     <button class="pri" type="submit">検索</button></form>
+    <div class="qa">
+     <button data-qa="chat">💬 ハヤトとチャット</button>
+     <button data-qa="palette">⌘ コマンド</button>
+     <button data-qa="settings">⚙ 設定</button>
+     <button id="install-btn" class="hidden">⬇ アプリを入れる</button>
     </div>
-    <button id="save-page-btn" class="icon-btn" title="このページを保存リストへ" aria-label="ページを保存">⬇</button>
-    <button id="bookmarks-btn" class="icon-btn" title="ブックマーク" aria-label="ブックマーク一覧">★</button>
-    <button id="history-btn" class="icon-btn" title="履歴" aria-label="履歴">🕘</button>
-    <button id="settings-btn" class="icon-btn" title="改良モード（設定・カスタマイズ）" aria-label="改良モード">🛠</button>
-    <button id="panel-toggle" class="panel-toggle-btn" title="アシストパネル" aria-label="アシストパネルを開閉">✦ アシスト</button>
+    <h2>ショートカット</h2><div id="shortcut-grid"></div>
+    <h2>最近の履歴</h2><ul id="home-history" class="links"></ul>
+    <p class="foot">Hayato Browser v2.2 軽量版 — 検索もサイトもこの中で。</p>
+   </div></div>
+   <div id="web-view" class="view hidden">
+    <div id="proxy-bar" class="hidden"><span>🛰 プロキシ表示中</span>
+     <button id="proxy-reader" class="pri sm">📖 リーダー</button>
+     <button id="proxy-external" class="tb">外部で開く ↗</button>
+     <button id="proxy-off" class="tb">切る</button></div>
+    <div id="blocked-card" class="hidden"><div class="blocked">
+     <div class="bicon">🛡</div><h2 id="blocked-title">このサイトはそのまま表示できません</h2>
+     <p>プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。</p>
+     <div class="bacts">
+      <button id="blocked-proxy" class="pri">🛰 プロキシで開く</button>
+      <button id="blocked-reader" class="pri ghost">📖 リーダーで読む</button>
+      <button id="blocked-external" class="pri ghost">外部で開く ↗</button>
+      <button id="blocked-search" class="pri ghost">🔍 検索で探す</button>
+     </div></div></div>
+    <iframe id="page-frame" title="Webページ" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+   </div>
+   <div id="reader-view" class="view hidden">
+    <div class="rhead"><strong>📖 リーダー</strong><span id="reader-url"></span>
+     <button id="reader-summarize" class="pri sm">要約</button>
+     <button id="reader-copy" class="tb">コピー</button>
+     <button id="reader-external" class="tb">元ページ ↗</button>
+     <button id="reader-close" class="ib sm">✕</button></div>
+    <article id="reader-article"></article>
+   </div>
+  </section>
+  <div id="drawer" class="hidden">
+   <div class="dhead"><strong id="drawer-title">ブックマーク</strong>
+    <button id="drawer-close" class="ib sm">✕</button></div>
+   <input id="drawer-search" placeholder="検索…" aria-label="一覧を検索">
+   <div id="drawer-actions"></div><div id="drawer-list"></div>
   </div>
-  <div id="loading-bar" aria-hidden="true"><div id="loading-fill"></div></div>
-
-  <!-- ===== ブックマークバー ===== -->
-  <div id="bookmark-bar" aria-label="ブックマークバー"></div>
-
-  <!-- ===== メイン ===== -->
-  <div id="main">
-    <section id="content" aria-label="ページ表示エリア">
-
-      <!-- ホーム -->
-      <div id="home-view" class="view">
-        <div class="home-inner">
-          <div class="home-clock">
-            <div id="clock-time">--:--</div>
-            <div id="clock-date"></div>
-            <div id="greeting"></div>
-          </div>
-          <form id="home-search-form" autocomplete="off">
-            <input id="home-search" type="text" placeholder="検索、またはURLを入力" aria-label="ホーム検索">
-            <button type="submit" class="primary-btn">検索</button>
-          </form>
-          <div class="quick-actions" aria-label="クイックアクション">
-            <button class="qa-btn" data-qa="search">🔍 検索</button>
-            <button class="qa-btn" data-qa="chat">💬 ハヤトとチャット</button>
-            <button class="qa-btn" data-qa="reader">📖 リーダー</button>
-            <button class="qa-btn" data-qa="palette">⌘ コマンド</button>
-            <button class="qa-btn" data-qa="split">◫ 分割表示</button>
-            <button class="qa-btn" data-qa="settings">🛠 改良モード</button>
-            <button class="qa-btn hidden" id="install-btn">⬇ アプリをインストール</button>
-          </div>
-          <div class="home-section-head">
-            <h2>ショートカット</h2>
-            <button id="shortcut-add" class="text-btn">＋ 追加</button>
-          </div>
-          <div id="shortcut-grid"></div>
-          <div class="home-columns">
-            <div class="home-card">
-              <h3>最近の履歴</h3>
-              <ul id="home-history" class="link-list"></ul>
-            </div>
-            <div class="home-card">
-              <h3>メモ</h3>
-              <textarea id="home-notes" placeholder="思いついたことを書いておく…（自動保存）" aria-label="ホームメモ"></textarea>
-              <div class="note-meta"><span id="home-notes-count">0文字</span></div>
-            </div>
-          </div>
-          <p class="home-footnote">Hayato Browser v2.1.1 — 検索・リーダー・チャットまでこの中で。自分で改良できるブラウザ風アプリ。🛠 改良モードから色・配置・機能を自由に変えられます。</p>
-        </div>
-      </div>
-
-      <!-- Webページ -->
-      <div id="web-view" class="view hidden">
-        <div id="embed-banner" class="hidden" role="alert">
-          <span id="embed-banner-text">このサイトは埋め込み表示を拒否している可能性があります。</span>
-          <button id="embed-reader" class="primary-btn small">📖 リーダーで読む</button>
-          <button id="embed-external" class="text-btn">外部で開く ↗</button>
-          <button id="embed-dismiss" class="text-btn">閉じる</button>
-        </div>
-        <div id="proxy-bar" class="hidden" role="status">
-          <span class="badge">🛰 プロキシ表示中</span>
-          <span id="proxy-bar-text">あなたのプロキシ経由でこの中で表示しています。</span>
-          <button id="proxy-reader" class="primary-btn small">📖 リーダー</button>
-          <button id="proxy-external" class="text-btn">外部で開く ↗</button>
-          <button id="proxy-off" class="text-btn">プロキシを切る</button>
-        </div>
-        <div id="blocked-card" class="hidden">
-          <div class="blocked-inner">
-            <div class="blocked-icon">🛡</div>
-            <h2 id="blocked-title">このサイトは埋め込み表示できません</h2>
-            <p id="blocked-desc">サイト側がこのアプリ内での表示を拒否しています。無料の自前プロキシを1回設定すれば、このサイトもこの中でそのまま開けます。本文だけならリーダーモードでも読めます。</p>
-            <div class="blocked-actions">
-              <button id="blocked-proxy-setup" class="primary-btn">🛰 サイト内で開けるようにする（無料・1回だけ設定）</button>
-              <button id="blocked-reader" class="primary-btn ghost">📖 リーダーで読む</button>
-              <button id="blocked-external" class="primary-btn ghost">外部で開く ↗</button>
-              <button id="blocked-search" class="primary-btn ghost">🔍 検索で探す</button>
-            </div>
-          </div>
-        </div>
-        <div id="iframe-wrap">
-          <iframe id="page-frame" title="Webページ" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
-        </div>
-      </div>
-
-      <!-- リーダーモード -->
-      <div id="reader-view" class="view hidden">
-        <div class="reader-head">
-          <strong>📖 リーダー</strong>
-          <span id="reader-url" class="reader-url"></span>
-          <button id="reader-summarize" class="primary-btn small">📌 アシストで要約</button>
-          <button id="reader-copy" class="text-btn">コピー</button>
-          <button id="reader-external" class="text-btn">元ページを外部で開く ↗</button>
-          <button id="reader-close" class="icon-btn small" aria-label="リーダーを閉じる">✕</button>
-        </div>
-        <article id="reader-article" aria-live="polite"></article>
-      </div>
-
-      <!-- 分割ペイン -->
-      <div id="split-pane" class="hidden" aria-label="分割ペイン">
-        <form id="split-form" autocomplete="off">
-          <input id="split-bar" type="text" placeholder="分割側のURL・検索" aria-label="分割側アドレスバー" spellcheck="false">
-          <button type="button" id="split-reader" class="icon-btn small" title="分割側をリーダーで読む" aria-label="分割側リーダー">📖</button>
-          <button type="button" id="split-external" class="icon-btn small" title="分割側を外部で開く" aria-label="分割側を外部で開く">↗</button>
-          <button type="button" id="split-close" class="icon-btn small" title="分割を閉じる" aria-label="分割を閉じる">✕</button>
-        </form>
-        <div id="split-blocked" class="hidden">
-          <p>このサイトは埋め込み表示できません。</p>
-          <button id="split-blocked-reader" class="primary-btn small">📖 リーダーで読む</button>
-          <button id="split-blocked-external" class="text-btn">外部で開く ↗</button>
-        </div>
-        <iframe id="split-frame" title="分割ページ" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
-        <article id="split-article" class="hidden"></article>
-      </div>
-
-      <!-- コード実験場 -->
-      <div id="playground-view" class="view hidden">
-        <div class="pg-head">
-          <strong>&lt;/&gt; コード実験場</strong>
-          <span class="pg-note">ブラウザの中でHTML/CSS/JSを試して、自分で改良する練習ができる場所です。</span>
-          <div class="pg-actions">
-            <select id="pg-template" aria-label="テンプレート">
-              <option value="">テンプレート…</option>
-              <option value="hello">はじめの一歩</option>
-              <option value="counter">カウンター</option>
-              <option value="todo">ミニToDo</option>
-              <option value="canvas">Canvasアニメーション</option>
-            </select>
-            <button id="pg-run" class="primary-btn small">▶ 実行</button>
-            <button id="pg-download" class="text-btn">HTMLを保存</button>
-          </div>
-        </div>
-        <div class="pg-body">
-          <div class="pg-editors">
-            <label>HTML<textarea id="pg-html" spellcheck="false" aria-label="HTMLエディタ"></textarea></label>
-            <label>CSS<textarea id="pg-css" spellcheck="false" aria-label="CSSエディタ"></textarea></label>
-            <label>JavaScript<textarea id="pg-js" spellcheck="false" aria-label="JavaScriptエディタ"></textarea></label>
-          </div>
-          <iframe id="pg-preview" title="プレビュー" sandbox="allow-scripts allow-modals"></iframe>
-        </div>
-      </div>
-
-      <!-- ページ内検索バー -->
-      <div id="find-bar" class="hidden">
-        <input id="find-input" type="text" placeholder="ホーム・メモ内を検索" aria-label="ページ内検索">
-        <span id="find-count"></span>
-        <button id="find-close" class="icon-btn small" aria-label="検索を閉じる">✕</button>
-      </div>
-    </section>
-
-    <!-- ドロワー（ブックマーク/履歴/保存/メモ） -->
-    <div id="drawer" class="hidden" aria-label="一覧パネル">
-      <div class="drawer-head">
-        <div class="drawer-tabs" role="tablist">
-          <button data-drawer="bookmarks" class="drawer-tab">★ ブックマーク</button>
-          <button data-drawer="history" class="drawer-tab">🕘 履歴</button>
-          <button data-drawer="saved" class="drawer-tab">⬇ 保存</button>
-          <button data-drawer="notes" class="drawer-tab">📝 メモ</button>
-        </div>
-        <button id="drawer-close" class="icon-btn small" aria-label="閉じる">✕</button>
-      </div>
-      <input id="drawer-search" type="text" placeholder="検索…" aria-label="一覧を検索">
-      <div id="drawer-actions"></div>
-      <div id="drawer-list"></div>
-      <div id="drawer-notes" class="hidden">
-        <textarea id="drawer-notes-text" placeholder="メモ（自動保存）" aria-label="メモ"></textarea>
-        <div class="note-meta"><span id="drawer-notes-count">0文字</span>
-        <button id="notes-copy" class="text-btn">コピー</button>
-        <button id="notes-download" class="text-btn">.txt保存</button></div>
-      </div>
+  <aside id="side-panel" aria-label="ハヤト">
+   <div class="phead"><strong>✦ ハヤト</strong><span id="panel-mode-badge" class="badge">ローカル処理</span>
+    <button id="panel-close" class="ib sm">✕</button></div>
+   <div class="ptabs"><button id="panel-tab-chat" class="ptab on">💬 チャット</button>
+    <button id="panel-tab-tools" class="ptab">🧰 ツール</button></div>
+   <div id="chat-pane">
+    <div id="chat-messages"></div>
+    <div class="cmeta"><span id="chat-mode-note">「ヘルプ」でできることを表示</span>
+     <button id="chat-clear" class="tb">履歴を消す</button></div>
+    <form id="chat-form" autocomplete="off">
+     <input id="chat-input" placeholder="例）東京の天気を検索して / 要約して" aria-label="メッセージ">
+     <button class="pri sm" type="submit">送信</button></form>
+   </div>
+   <div id="tools-pane" class="hidden">
+    <textarea id="assist-input" placeholder="問題・文章・式を貼り付け（例: 3x+5=20）" aria-label="入力"></textarea>
+    <div class="cmeta"><span id="assist-count">0文字</span>
+     <button id="assist-clear" class="tb">クリア</button>
+     <button id="assist-paste" class="tb">貼り付け</button></div>
+    <div class="agrid">
+     <button data-action="solve">🧮 問題を解く</button>
+     <button data-action="explain">📐 解き方</button>
+     <button data-action="continue">✍ 文章の続き</button>
+     <button data-action="polish">✨ 文章を整える</button>
+     <button data-action="summarize">📌 要約</button>
+     <button data-action="translate">🌐 翻訳メモ</button>
+     <button data-action="idea">💡 アイデア</button>
+     <button data-action="count">🔢 文字数</button>
     </div>
-
-    <!-- ===== サイドパネル（Monica風アシスト） ===== -->
-    <aside id="side-panel" aria-label="アシストパネル">
-      <div id="panel-resizer" title="ドラッグで幅を変更" aria-hidden="true"></div>
-      <div class="panel-head">
-        <strong>✦ ハヤト</strong>
-        <span id="panel-mode-badge" class="badge">ローカル処理</span>
-        <button id="panel-close" class="icon-btn small" aria-label="パネルを閉じる">✕</button>
-      </div>
-      <div class="panel-tabs" role="tablist" aria-label="パネル切替">
-        <button id="panel-tab-chat" class="panel-tab active" role="tab">💬 チャット</button>
-        <button id="panel-tab-tools" class="panel-tab" role="tab">🧰 ツール</button>
-      </div>
-      <div id="chat-pane">
-        <div id="chat-messages" aria-live="polite"></div>
-        <div class="chat-meta"><span id="chat-mode-note">ローカルコマンドで動作中。「ヘルプ」でできることを表示</span><button id="chat-clear" class="text-btn">履歴を消す</button></div>
-        <form id="chat-form" autocomplete="off">
-          <input id="chat-input" type="text" placeholder="例）東京の天気を検索して / このページを要約して" aria-label="ハヤトへのメッセージ">
-          <button type="submit" class="primary-btn small">送信</button>
-        </form>
-      </div>
-      <div class="panel-body hidden" id="tools-pane">
-        <label class="panel-label" for="assist-input">問題・文章・式を貼り付け</label>
-        <textarea id="assist-input" placeholder="例）3x + 5 = 20 を解いて / 文章の続きを書いて / (1200*0.08)+300" aria-label="アシスト入力"></textarea>
-        <div class="assist-meta"><span id="assist-count">0文字</span>
-          <button id="assist-clear" class="text-btn">クリア</button>
-          <button id="assist-paste" class="text-btn">貼り付け</button>
-        </div>
-
-        <div class="action-grid" id="action-grid">
-          <button data-action="solve" class="action-btn">🧮 問題を解く</button>
-          <button data-action="explain" class="action-btn">📐 解き方を説明</button>
-          <button data-action="continue" class="action-btn">✍ 文章の続き</button>
-          <button data-action="polish" class="action-btn">✨ 文章を整える</button>
-          <button data-action="summarize" class="action-btn">📌 要約</button>
-          <button data-action="translate" class="action-btn">🌐 翻訳メモ</button>
-          <button data-action="idea" class="action-btn">💡 アイデア出し</button>
-          <button data-action="count" class="action-btn">🔢 文字数・読了時間</button>
-        </div>
-        <div id="custom-actions" class="action-grid"></div>
-
-        <div class="calc-tools">
-          <h4>単位変換・割合</h4>
-          <div class="calc-row">
-            <input id="unit-value" type="number" placeholder="数値" aria-label="変換する数値">
-            <select id="unit-from" aria-label="変換元"></select>
-            <span>→</span>
-            <select id="unit-to" aria-label="変換先"></select>
-            <button id="unit-convert" class="primary-btn small">変換</button>
-          </div>
-          <div class="calc-row">
-            <input id="pct-a" type="number" placeholder="A" aria-label="割合A">
-            <span>は</span>
-            <input id="pct-b" type="number" placeholder="B" aria-label="割合B">
-            <span>の何％？</span>
-            <button id="pct-calc" class="primary-btn small">計算</button>
-          </div>
-        </div>
-
-        <div class="ai-box">
-          <h4>AIに仕上げてもらう</h4>
-          <p class="ai-note" id="ai-note">静的サイトのため標準ではAIに接続しません。下のボタンでプロンプトをコピーして外部AIを開くか、改良モードで自分のAPIキーを設定すると、ここで直接自動生成できます（キーはこの端末のlocalStorageにのみ保存）。</p>
-          <div class="ai-row">
-            <select id="prompt-action" aria-label="プロンプトの種類">
-              <option value="solve">問題を解いて</option>
-              <option value="explain">解き方を説明して</option>
-              <option value="continue">文章の続きを書いて</option>
-              <option value="polish">文章を整えて</option>
-              <option value="summarize">要約して</option>
-              <option value="translate">翻訳して</option>
-              <option value="idea">アイデアを出して</option>
-            </select>
-            <button id="prompt-copy" class="primary-btn small">プロンプトをコピー</button>
-          </div>
-          <div class="ai-row wrap">
-            <button class="text-btn ai-open" data-ai="chatgpt">ChatGPTを開く ↗</button>
-            <button class="text-btn ai-open" data-ai="claude">Claudeを開く ↗</button>
-            <button class="text-btn ai-open" data-ai="gemini">Geminiを開く ↗</button>
-            <button class="text-btn ai-open" data-ai="monica">Monicaを開く ↗</button>
-          </div>
-          <button id="ai-run" class="primary-btn wide hidden">✦ AIで実行（設定済みAPI）</button>
-        </div>
-
-        <div class="result-head">
-          <strong>結果</strong><span id="result-label" class="badge subtle"></span>
-          <button id="result-copy" class="text-btn">コピー</button>
-          <button id="result-to-input" class="text-btn">入力に戻す</button>
-        </div>
-        <div id="assist-result" aria-live="polite">ここに結果が表示されます。まずは上の欄に問題や文章を入れて、ボタンを押してみてください。</div>
-      </div>
-    </aside>
-  </div>
+    <div class="calc">
+     <input id="unit-value" type="number" placeholder="数値"><select id="unit-from"></select><span>→</span>
+     <select id="unit-to"></select><button id="unit-convert" class="pri sm">変換</button>
+    </div>
+    <div class="calc">
+     <input id="pct-a" type="number" placeholder="A"><span>は</span>
+     <input id="pct-b" type="number" placeholder="B"><span>の何％？</span>
+     <button id="pct-calc" class="pri sm">計算</button>
+    </div>
+    <div class="aibox"><h4>AIに仕上げてもらう</h4>
+     <div class="calc"><select id="prompt-action">
+       <option value="solve">問題を解いて</option><option value="explain">解き方を説明して</option>
+       <option value="continue">文章の続きを書いて</option><option value="polish">文章を整えて</option>
+       <option value="summarize">要約して</option><option value="translate">翻訳して</option>
+       <option value="idea">アイデアを出して</option></select>
+      <button id="prompt-copy" class="pri sm">プロンプトをコピー</button></div>
+     <div class="calc wrap">
+      <button class="tb ai-open" data-ai="chatgpt">ChatGPT ↗</button>
+      <button class="tb ai-open" data-ai="claude">Claude ↗</button>
+      <button class="tb ai-open" data-ai="gemini">Gemini ↗</button>
+      <button class="tb ai-open" data-ai="monica">Monica ↗</button></div>
+     <button id="ai-run" class="pri wide hidden">✦ AIで実行</button>
+    </div>
+    <div class="cmeta"><strong>結果</strong><span id="result-label" class="badge"></span>
+     <button id="result-copy" class="tb">コピー</button>
+     <button id="result-to-input" class="tb">入力に戻す</button></div>
+    <div id="assist-result">ここに結果が表示されます。</div>
+   </div>
+  </aside>
+ </div>
 </div>
 
-<!-- ===== 改良モード（設定） ===== -->
-<div id="settings-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="改良モード">
-  <div class="modal">
-    <div class="modal-head">
-      <strong>🛠 改良モード</strong><span class="version-badge">v2.1.1</span><span class="modal-sub">このブラウザを、自分の好きなように作り変えられます。変更は自動保存されます。</span>
-      <button id="settings-close" class="icon-btn" aria-label="閉じる">✕</button>
-    </div>
-    <div class="settings-layout">
-      <nav class="settings-nav" role="tablist">
-        <button data-sec="appearance" class="settings-tab active">🎨 外観</button>
-        <button data-sec="browser" class="settings-tab">🌐 ブラウザ</button>
-        <button data-sec="panel" class="settings-tab">✦ サイドパネル</button>
-        <button data-sec="css" class="settings-tab">&lt;/&gt; カスタムCSS</button>
-        <button data-sec="actions" class="settings-tab">⚡ クイックアクション</button>
-        <button data-sec="proxy" class="settings-tab">🛰 プロキシ</button>
-        <button data-sec="api" class="settings-tab">🔑 AI API</button>
-        <button data-sec="data" class="settings-tab">💾 データ</button>
-      </nav>
-      <div class="settings-body">
-        <section data-sec="appearance" class="settings-sec active">
-          <h3>テーマ</h3>
-          <div id="theme-presets" class="preset-grid"></div>
-          <label class="field">モード
-            <select id="set-theme-mode"><option value="auto">自動（端末に合わせる）</option><option value="light">ライト</option><option value="dark">ダーク</option></select>
-          </label>
-          <label class="field">アクセント色 <input type="color" id="set-accent"></label>
-          <label class="field">背景色 <input type="color" id="set-bg"></label>
-          <label class="field">文字サイズ <input type="range" id="set-fontsize" min="12" max="20" step="1"><span id="fontsize-val"></span></label>
-          <label class="field">角の丸み <input type="range" id="set-radius" min="0" max="24" step="2"><span id="radius-val"></span></label>
-        </section>
-        <section data-sec="browser" class="settings-sec">
-          <h3>ブラウザ</h3>
-          <label class="field">検索エンジン
-            <select id="set-search-engine"><option value="bing">Bing（この中で検索できる・推奨）</option><option value="google">Google（この中で検索できる）</option><option value="duckduckgo">DuckDuckGo（外部で開く）</option><option value="yahoo">Yahoo! JAPAN（外部で開く）</option></select>
-          </label>
-          <label class="field">ホームページURL（空欄で内蔵ホーム）<input type="text" id="set-homepage" placeholder="https://example.com"></label>
-          <label class="field">タブの位置
-            <select id="set-tab-position"><option value="top">上</option><option value="side">左サイド</option></select>
-          </label>
-          <label class="field check"><input type="checkbox" id="set-bookmark-bar"> ブックマークバーを表示</label>
-          <label class="field check"><input type="checkbox" id="set-restore-tabs"> 起動時に前回のタブを復元</label>
-          <label class="field check"><input type="checkbox" id="set-confirm-close"> タブを閉じる前に確認（複数タブ時）</label>
-        </section>
-        <section data-sec="panel" class="settings-sec">
-          <h3>サイドパネル</h3>
-          <label class="field">表示位置
-            <select id="set-panel-side"><option value="right">右</option><option value="left">左</option></select>
-          </label>
-          <label class="field">幅 <input type="range" id="set-panel-width" min="260" max="560" step="10"><span id="panelwidth-val"></span></label>
-          <p class="hint">パネルの端をドラッグしても幅を変えられます。スマホでは画面右からスライドするドロワーになります。</p>
-        </section>
-        <section data-sec="css" class="settings-sec">
-          <h3>カスタムCSS</h3>
-          <p class="hint">CSSを書くと即座にこのブラウザ全体へ適用されます。例: <code>#toolbar{background:#111}</code> / <code>:root{--accent:#ff6600}</code></p>
-          <textarea id="set-custom-css" spellcheck="false" placeholder="/* ここにCSSを書く */" aria-label="カスタムCSS"></textarea>
-          <div class="row-gap">
-            <button id="css-apply" class="primary-btn small">適用</button>
-            <button id="css-reset" class="text-btn">リセット</button>
-            <button id="css-sample" class="text-btn">サンプルを入れる</button>
-          </div>
-        </section>
-        <section data-sec="actions" class="settings-sec">
-          <h3>クイックアクション</h3>
-          <p class="hint">サイドパネルに自分のボタンを追加できます。プロンプト内の <code>{input}</code> が入力欄の内容に置き換わります。API設定時はAI実行、未設定時はプロンプトをコピーします。</p>
-          <div id="custom-action-list"></div>
-          <label class="field">名前<input type="text" id="ca-name" placeholder="例）敬語に変換"></label>
-          <label class="field">プロンプト<textarea id="ca-prompt" placeholder="次の文章を丁寧な敬語に直してください：{input}"></textarea></label>
-          <button id="ca-add" class="primary-btn small">＋ アクションを追加</button>
-        </section>
-        <section data-sec="proxy" class="settings-sec">
-          <h3>🛰 自前プロキシ（サイトをこの中で開く）</h3>
-          <p class="hint">Cloudflare Workers（無料）にあなた専用のプロキシを1回置くと、埋め込みを拒否するサイトもこの中でそのまま開けます。設定はこの端末のlocalStorageにのみ保存されます。</p>
-          <label class="field">プロキシURL<input type="text" id="set-proxy-url" placeholder="https://hayato-proxy.あなたの名前.workers.dev" autocomplete="off" spellcheck="false"></label>
-          <div class="row-gap wrap">
-            <button id="proxy-save" class="primary-btn small">保存</button>
-            <button id="proxy-test" class="text-btn">接続テスト</button>
-            <button id="proxy-clear" class="text-btn danger">削除</button>
-            <button id="proxy-setup-open" class="text-btn">セットアップ手順を開く</button>
-          </div>
-          <p id="proxy-status" class="hint"></p>
-        </section>
-        <section data-sec="api" class="settings-sec">
-          <h3>AI API（任意）</h3>
-          <p class="hint">OpenAI互換APIのキーを入れると、サイドパネルで本当に自動生成できます。キーは<strong>この端末のlocalStorageにのみ</strong>保存され、送信先はあなたが指定したエンドポイントだけです。共有端末では使わないでください。</p>
-          <label class="field">APIキー<input type="password" id="set-api-key" placeholder="sk-..." autocomplete="off"></label>
-          <label class="field">エンドポイント<input type="text" id="set-api-endpoint" placeholder="https://api.openai.com/v1"></label>
-          <label class="field">モデル<input type="text" id="set-api-model" placeholder="gpt-4o-mini"></label>
-          <div class="row-gap">
-            <button id="api-save" class="primary-btn small">保存</button>
-            <button id="api-test" class="text-btn">接続テスト</button>
-            <button id="api-clear" class="text-btn danger">キーを削除</button>
-          </div>
-          <p id="api-status" class="hint"></p>
-        </section>
-        <section data-sec="data" class="settings-sec">
-          <h3>データ</h3>
-          <div class="row-gap wrap">
-            <button id="export-settings" class="primary-btn small">設定・全データを書き出し</button>
-            <label class="primary-btn small file-label">読み込み<input type="file" id="import-settings" accept="application/json" hidden></label>
-            <button id="export-bookmarks" class="text-btn">ブックマーク書き出し</button>
-            <label class="text-btn file-label">ブックマーク読み込み<input type="file" id="import-bookmarks" accept="application/json" hidden></label>
-          </div>
-          <hr>
-          <button id="reset-all" class="text-btn danger">すべてのデータを初期化</button>
-          <p class="hint">データはこの端末のlocalStorageに保存されます。サーバーには送信されません。</p>
-        </section>
-      </div>
-    </div>
-  </div>
+<div id="settings-overlay" class="overlay hidden" role="dialog" aria-label="設定">
+ <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.2</span>
+  <button id="settings-close" class="ib">✕</button></div>
+ <div class="mbody">
+  <label class="field">表示<select id="set-theme">
+   <option value="dark">ダーク</option><option value="light">ライト</option>
+   <option value="auto">自動</option></select></label>
+  <label class="field">検索エンジン<select id="set-search-engine">
+   <option value="bing">Bing（この中で検索・推奨）</option>
+   <option value="google">Google（この中で検索）</option>
+   <option value="duckduckgo">DuckDuckGo（外部）</option>
+   <option value="yahoo">Yahoo! JAPAN（外部）</option></select></label>
+  <label class="field">ハヤトの位置<select id="set-panel-side">
+   <option value="right">右</option><option value="left">左</option></select></label>
+  <hr><h3>🛰 プロキシ（サイトをこの中で開く）</h3>
+  <p class="hint">初期設定で組み込み済みです。設定なしで、表示を拒否するサイトもこの中で開けます。</p>
+  <label class="field check"><input type="checkbox" id="set-proxy-enabled"> プロキシを使う</label>
+  <label class="field">自分のプロキシURL（空欄で組み込みを使用）
+   <input id="set-proxy-url" placeholder="https://〜.workers.dev" autocomplete="off" spellcheck="false"></label>
+  <div class="row"><button id="proxy-save" class="pri sm">保存</button>
+   <button id="proxy-test" class="tb">接続テスト</button>
+   <button id="proxy-setup-open" class="tb">自分のプロキシを作る</button></div>
+  <p id="proxy-status" class="hint"></p>
+  <hr><h3>🔑 AI API（任意）</h3>
+  <p class="hint">OpenAI互換APIのキーを入れるとチャット・ツールで本当に自動生成できます。キーはこの端末にのみ保存されます。</p>
+  <label class="field">APIキー<input type="password" id="set-api-key" placeholder="sk-…" autocomplete="off"></label>
+  <label class="field">エンドポイント<input id="set-api-endpoint" placeholder="https://api.openai.com/v1"></label>
+  <label class="field">モデル<input id="set-api-model" placeholder="gpt-4o-mini"></label>
+  <div class="row"><button id="api-save" class="pri sm">保存</button>
+   <button id="api-test" class="tb">接続テスト</button>
+   <button id="api-clear" class="tb danger">キーを削除</button></div>
+  <p id="api-status" class="hint"></p>
+  <hr><h3>💾 データ</h3>
+  <div class="row wrap"><button id="export-data" class="pri sm">書き出し</button>
+   <label class="pri sm flabel">読み込み<input type="file" id="import-data" accept="application/json" hidden></label>
+   <button id="reset-all" class="tb danger">すべて初期化</button></div>
+  <p class="hint">データはこの端末にのみ保存されます。</p>
+ </div></div>
 </div>
 
-<!-- ===== プロキシ セットアップ ===== -->
-<div id="proxy-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="プロキシのセットアップ">
-  <div class="modal narrow">
-    <div class="modal-head"><strong>🛰 サイト内で開けるようにする</strong><button id="proxy-close" class="icon-btn" aria-label="閉じる">✕</button></div>
-    <div class="dialog-body proxy-setup-body">
-      <p>無料のCloudflare Workersに、あなた専用のプロキシを1回だけ置きます。終わればGitHubもSNSも、この中でそのまま開けます。</p>
-      <ol class="proxy-steps">
-        <li>下のボタンからCloudflareへデプロイします（無料アカウントが必要。案内に従って進めてください）。<br>
-          <a class="primary-btn small" href="https://deploy.workers.cloudflare.com/?url=https://github.com/chat-app-acount/hayato-browser" target="_blank" rel="noopener">Cloudflareへデプロイ ↗</a></li>
-        <li>デプロイが終わると <code>https://hayato-proxy.〜.workers.dev</code> のようなURLが表示されます。それをコピーしてください。</li>
-        <li>下に貼り付けて「接続テスト＋保存」を押してください。</li>
-      </ol>
-      <details>
-        <summary>手動で作る場合（デプロイボタンが使えないとき）</summary>
-        <ol class="proxy-steps">
-          <li><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflareダッシュボード</a> → Workers &amp; Pages → Create → Worker を作成（名前は <code>hayato-proxy</code>）。</li>
-          <li>GitHubリポジトリの <code>proxy/worker.js</code> の中身を全部コピーして、エディタに貼り付け。</li>
-          <li>Deploy を押して、表示されたURLをコピー。</li>
-        </ol>
-      </details>
-      <label class="field">プロキシURL<input type="text" id="proxy-setup-url" placeholder="https://hayato-proxy.あなたの名前.workers.dev" autocomplete="off" spellcheck="false"></label>
-      <p id="proxy-setup-status" class="hint"></p>
-      <div class="row-gap end">
-        <button id="proxy-setup-cancel" class="text-btn">あとで</button>
-        <button id="proxy-setup-save" class="primary-btn small">接続テスト＋保存</button>
-      </div>
-      <p class="hint">※ プロキシ経由で開いたページのURLは、あなたのWorkerを通ります（第三者の公開プロキシは使いません）。ログイン・決済・DRM動画などはサイト側の制限で動かないことがあります。</p>
-    </div>
-  </div>
+<div id="proxy-overlay" class="overlay hidden" role="dialog" aria-label="プロキシ設定">
+ <div class="modal"><div class="mhead"><strong>🛰 自分のプロキシに変える</strong>
+  <button id="proxy-close" class="ib">✕</button></div>
+ <div class="mbody">
+  <p>組み込みプロキシでそのまま使えます。自分専用にしたい場合だけ、無料のCloudflare Workersへ1回デプロイしてください。</p>
+  <ol class="steps">
+   <li><a class="pri sm" href="https://deploy.workers.cloudflare.com/?url=https://github.com/chat-app-acount/hayato-browser" target="_blank" rel="noopener">Cloudflareへデプロイ ↗</a>（無料アカウントが必要）</li>
+   <li>表示された <code>https://〜.workers.dev</code> のURLをコピー</li>
+   <li>下に貼って「接続テスト＋保存」</li>
+  </ol>
+  <label class="field">プロキシURL<input id="proxy-setup-url" placeholder="https://〜.workers.dev" autocomplete="off" spellcheck="false"></label>
+  <p id="proxy-setup-status" class="hint"></p>
+  <div class="row end"><button id="proxy-setup-cancel" class="tb">あとで</button>
+   <button id="proxy-setup-save" class="pri sm">接続テスト＋保存</button></div>
+ </div></div>
 </div>
 
-<!-- ===== ヘルプ ===== -->
-<div id="help-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="ヘルプ">
-  <div class="modal narrow">
-    <div class="modal-head"><strong>ヘルプ</strong><button id="help-close" class="icon-btn" aria-label="閉じる">✕</button></div>
-    <div class="help-body">
-      <h3>キーボードショートカット</h3>
-      <table class="shortcut-table">
-        <tr><td>Ctrl/Cmd + T</td><td>新しいタブ</td></tr>
-        <tr><td>Ctrl/Cmd + W</td><td>タブを閉じる</td></tr>
-        <tr><td>Ctrl/Cmd + L</td><td>アドレスバーへ移動</td></tr>
-        <tr><td>Ctrl/Cmd + K</td><td>コマンドパレット</td></tr>
-        <tr><td>Ctrl/Cmd + Shift + K</td><td>アシストパネル開閉</td></tr>
-        <tr><td>Ctrl/Cmd + Enter（アドレスバー）</td><td>外部ブラウザで開く</td></tr>
-        <tr><td>Ctrl/Cmd + 1〜9</td><td>タブ切り替え</td></tr>
-        <tr><td>Ctrl/Cmd + F</td><td>ホーム・メモ内検索</td></tr>
-        <tr><td>Ctrl/Cmd + D</td><td>ブックマーク</td></tr>
-        <tr><td>Alt + ← / →</td><td>戻る / 進む</td></tr>
-      </table>
-      <p class="hint">※ ブラウザ本体が優先するショートカット（Ctrl+Wなど）は、環境により効かない場合があります。</p>
-      <h3>制限について（正直な話）</h3>
-      <ul>
-        <li>これは本物のブラウザエンジンではなく、Webページの中で動く「ブラウザ風アプリ」です。</li>
-        <li>検索はBing／Google（埋め込み対応形式）でこの中で完結します。GitHub・SNSなど埋め込みを拒否するサイトは、🛰自前プロキシ（無料・1回だけ設定）を入れればこの中でそのまま開けます。未設定でも📖リーダーモードで本文は読めます。YouTubeは自動で埋め込み用URLに変換します。デスクトップ版（Electron）では設定なしで全サイトがこの中で開きます。</li>
-        <li>埋め込み先ページの中身（本文検索・自動入力など）には、セキュリティ上アクセスできません。</li>
-        <li>AI自動生成は、自分のAPIキーを設定したときだけ本当に動きます。未設定時はローカル処理＋外部AIへのプロンプト連携です。偽のAI回答は出しません。</li>
-      </ul>
-    </div>
-  </div>
+<div id="help-overlay" class="overlay hidden" role="dialog" aria-label="ヘルプ">
+ <div class="modal"><div class="mhead"><strong>ヘルプ</strong>
+  <button id="help-close" class="ib">✕</button></div>
+ <div class="mbody">
+  <table class="keys">
+   <tr><td>Ctrl+T</td><td>新しいタブ</td></tr>
+   <tr><td>Ctrl+W</td><td>タブを閉じる</td></tr>
+   <tr><td>Ctrl+L</td><td>アドレスバー</td></tr>
+   <tr><td>Ctrl+K</td><td>コマンド</td></tr>
+   <tr><td>Ctrl+D</td><td>ブックマーク</td></tr>
+   <tr><td>Ctrl+1〜9</td><td>タブ切替</td></tr>
+   <tr><td>Alt+←/→</td><td>戻る/進む</td></tr>
+  </table>
+  <p class="hint">検索とサイト表示はこの中で完結します。表示を拒否するサイトは組み込みプロキシ経由で自動表示します。ログイン・決済・DRM動画などはサイト側の制限で動かないことがあります。AI自動生成は自分のAPIキーを設定したときだけ動きます。</p>
+ </div></div>
 </div>
 
-<!-- 汎用ダイアログ（追加・編集） -->
-<div id="dialog-overlay" class="overlay hidden" role="dialog" aria-modal="true">
-  <div class="modal narrow">
-    <div class="modal-head"><strong id="dialog-title"></strong><button id="dialog-close" class="icon-btn" aria-label="閉じる">✕</button></div>
-    <div class="dialog-body">
-      <label class="field" id="dialog-name-wrap">名前<input type="text" id="dialog-name"></label>
-      <label class="field" id="dialog-url-wrap">URL<input type="text" id="dialog-url" placeholder="https://"></label>
-      <div class="row-gap end">
-        <button id="dialog-cancel" class="text-btn">キャンセル</button>
-        <button id="dialog-ok" class="primary-btn small">保存</button>
-      </div>
-    </div>
-  </div>
+<div id="palette-overlay" class="overlay hidden" role="dialog" aria-label="コマンド">
+ <div class="palette"><input id="palette-input" placeholder="コマンド・検索・URL…" autocomplete="off">
+ <div id="palette-list"></div><div class="pfoot">↑↓ 選択 ・ Enter 実行 ・ Esc 閉じる</div></div>
 </div>
-
-<div id="palette-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="コマンドパレット">
-  <div class="palette">
-    <input id="palette-input" type="text" placeholder="コマンド・検索・URLを入力…" aria-label="コマンド入力" autocomplete="off">
-    <div id="palette-list" role="listbox"></div>
-    <div class="palette-foot">↑↓ 選択 ・ Enter 実行 ・ Esc 閉じる</div>
-  </div>
-</div>
-
-<div id="context-menu" class="hidden" role="menu"></div>
-<div id="toast" class="hidden" role="status"></div>
-
+<div id="toast" class="hidden"></div>
 <script src="app.js"></script>
-</body>
-</html>
+</body></html>

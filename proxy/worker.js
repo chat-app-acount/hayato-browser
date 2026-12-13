@@ -54,6 +54,10 @@ export function validateTarget(raw) {
   let u;
   try { u = new URL(raw); } catch { return { error: "URLの形式が正しくありません" }; }
   if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "http/https のURLだけ開けます" };
+  const inner = u.searchParams.get("url");
+  if (inner && /\.workers\.dev$/i.test(u.hostname)) {
+    try { const iu = new URL(inner); if (iu.href !== u.href) return validateTarget(iu.href); } catch {}
+  }
   if (isPrivateHost(u.hostname)) return { error: "ローカル／プライベートアドレスは開けません" };
   return { url: u };
 }
@@ -100,7 +104,7 @@ export function rewriteSrcset(value, pageUrl, base) {
 export function injectionScript(base) {
   return `<script>(function(){
 var BASE=${JSON.stringify(base)};
-function px(u){try{var a=new URL(u,location.href);if(!/^https?:$/.test(a.protocol))return u;return BASE+"?url="+encodeURIComponent(a.href);}catch(e){return u;}}
+function px(u){try{var a=new URL(u,location.href);if(!/^https?:$/.test(a.protocol))return u;if(a.origin===location.origin&&a.searchParams.get("url"))return a.href;var inner=a.searchParams.get("url");if(inner&&/\.workers\.dev$/i.test(a.hostname))return BASE+"?url="+encodeURIComponent(inner);return BASE+"?url="+encodeURIComponent(a.href);}catch(e){return u;}}
 document.addEventListener("click",function(e){
   var a=e.target.closest&&e.target.closest("a[href]");
   if(!a)return;

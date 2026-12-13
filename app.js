@@ -9,7 +9,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STORE_KEY = "hayato-browser-v1";
 
-const APP_VERSION = "2.1";
+const APP_VERSION = "2.1.1";
 /* Bingは埋め込み可。Googleは igu=1 付きなら埋め込み可（2026-12-13実測）。
    DuckDuckGo/Yahoo! JAPANは埋め込み拒否のため外部で開く。 */
 const SEARCH_ENGINES = {
@@ -199,7 +199,7 @@ function likelyBlocked(url) {
 }
 
 
-/* ---------- 自前プロキシ（v2.1） ---------- */
+/* ---------- 自前プロキシ（v2.1.1） ---------- */
 function normalizeProxyUrl(input) {
   let v = String(input || "").trim();
   if (!v) return "";

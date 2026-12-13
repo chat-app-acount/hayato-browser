@@ -342,3 +342,15 @@ body.panel-left #panel-resizer{left:auto;right:-4px}
   .version-badge{display:none}
   .settings-layout .version-badge,.modal-head .version-badge{display:inline-block}
 }
+
+/* v2.1 プロキシ */
+#proxy-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 12px;background:color-mix(in srgb,var(--accent) 16%,var(--surface));border-bottom:1px solid var(--border);font-size:.9em}
+#proxy-bar-text{color:var(--muted);flex:1;min-width:140px}
+#proxy-btn.active{background:var(--accent);color:#fff;border-radius:8px}
+.proxy-setup-body p{line-height:1.7}
+.proxy-steps{line-height:1.9;padding-left:1.4em}
+.proxy-steps .primary-btn{margin:6px 0}
+.proxy-setup-body details{margin:10px 0;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px}
+.proxy-setup-body summary{cursor:pointer;font-weight:700}
+.proxy-setup-body code{background:var(--surface-2);padding:1px 6px;border-radius:6px;font-size:.9em}
+#blocked-proxy-setup{font-size:1.02em;padding:.7em 1.4em}

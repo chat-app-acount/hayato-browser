@@ -9,7 +9,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STORE_KEY = "hayato-browser-v1";
 
-const APP_VERSION = "2.0.1";
+const APP_VERSION = "2.1";
 /* Bingは埋め込み可。Googleは igu=1 付きなら埋め込み可（2026-12-13実測）。
    DuckDuckGo/Yahoo! JAPANは埋め込み拒否のため外部で開く。 */
 const SEARCH_ENGINES = {
@@ -55,7 +55,7 @@ function defaultState() {
       searchEngine: "bing", homepage: "", tabPosition: "top", showBookmarkBar: true,
       restoreTabs: true, confirmClose: false, panelSide: "right", panelWidth: 360,
       panelOpen: window.innerWidth > 900, customCss: "", zoom: 1,
-      apiKey: "", apiEndpoint: "https://api.openai.com/v1", apiModel: "gpt-4o-mini",
+      proxyUrl: "", apiKey: "", apiEndpoint: "https://api.openai.com/v1", apiModel: "gpt-4o-mini",
     },
     tabs: [], activeTabId: null,
     bookmarks: [
@@ -188,6 +188,7 @@ function embedUrl(url) {
 }
 function likelyBlocked(url) {
   if (!url || url.startsWith("about:")) return false;
+  if (typeof navigator !== "undefined" && /Electron/i.test(navigator.userAgent || "")) return false; // デスクトップ版はヘッダーを外すので全サイト表示可
   try {
     const u = new URL(url); const h = u.hostname.replace(/^www\./, "");
     if (h === "bing.com" && u.pathname.startsWith("/search")) return false;
@@ -195,6 +196,70 @@ function likelyBlocked(url) {
     if (embedUrl(url) !== url) return false; // YouTube埋め込み・Googleマップ埋め込み等
     return EMBED_BLOCKERS.some((d) => h === d || h.endsWith("." + d));
   } catch { return false; }
+}
+
+
+/* ---------- 自前プロキシ（v2.1） ---------- */
+function normalizeProxyUrl(input) {
+  let v = String(input || "").trim();
+  if (!v) return "";
+  if (!/^https?:\/\//i.test(v)) v = "https://" + v;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (!u.hostname.includes(".") && u.hostname !== "localhost") return "";
+    return (u.origin + u.pathname).replace(/\/+$/, "");
+  } catch { return ""; }
+}
+function proxyBase() { return normalizeProxyUrl(state.settings.proxyUrl); }
+function proxyUrlFor(url) {
+  const base = proxyBase();
+  if (!base || !/^https?:/i.test(url || "")) return "";
+  return base + "/?url=" + encodeURIComponent(url);
+}
+function isElectron() { return /Electron/i.test(navigator.userAgent || ""); }
+function shouldUseProxy(tab, url) {
+  if (!proxyBase() || !/^https?:/i.test(url || "")) return false;
+  if (tab && tab.proxyOff) return false;
+  if (tab && tab.forceProxy) return true;
+  return likelyBlocked(url);
+}
+async function testProxy(rawUrl) {
+  const base = normalizeProxyUrl(rawUrl);
+  if (!base) throw new Error("URLの形式が正しくありません（例: https://hayato-proxy.〜.workers.dev）");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch(base + "/health", { signal: ctrl.signal });
+    const text = (await res.text()).trim();
+    if (!res.ok || text !== "ok") throw new Error(`応答が想定と違います (${res.status}: ${text.slice(0, 40)})`);
+    return base;
+  } finally { clearTimeout(timer); }
+}
+function openProxySetup() {
+  $("#proxy-setup-url").value = state.settings.proxyUrl || "";
+  $("#proxy-setup-status").textContent = proxyBase() ? "設定済みです。変更する場合は新しいURLを貼ってください。" : "";
+  $("#proxy-overlay").classList.remove("hidden");
+  setTimeout(() => $("#proxy-setup-url").focus(), 40);
+}
+function closeProxySetup() { $("#proxy-overlay").classList.add("hidden"); }
+async function saveProxyFrom(inputEl, statusEl) {
+  const raw = inputEl.value.trim();
+  if (!raw) { statusEl.textContent = "プロキシURLを貼り付けてください。"; return false; }
+  statusEl.textContent = "接続テスト中…";
+  try {
+    const base = await testProxy(raw);
+    state.settings.proxyUrl = base;
+    save(); syncSettingsUI();
+    statusEl.textContent = "接続できました ✓ 保存しました。サイトがこの中で開きます。";
+    toast("🛰 プロキシを設定しました");
+    const t = activeTab();
+    if (t && !t.url.startsWith("about:")) { $("#page-frame").dataset.current = ""; showTab(t); }
+    return true;
+  } catch (e) {
+    statusEl.textContent = "接続できませんでした：" + (e.message || e) + " URLとデプロイ状態を確認してください。";
+    return false;
+  }
 }
 
 /* ---------- 外観適用 ---------- */
@@ -303,12 +368,17 @@ function showTab(tab) {
 }
 function loadPage(url) {
   const frame = $("#page-frame");
-  const target = embedUrl(url);
+  const tab = activeTab();
   const blocked = likelyBlocked(url);
-  $("#blocked-card").classList.toggle("hidden", !blocked);
-  $("#iframe-wrap").classList.toggle("hidden", blocked);
+  const useProxy = shouldUseProxy(tab, url);
+  const target = useProxy ? proxyUrlFor(url) : embedUrl(url);
+  const showCard = blocked && !useProxy;
+  $("#blocked-card").classList.toggle("hidden", !showCard);
+  $("#iframe-wrap").classList.toggle("hidden", showCard);
+  $("#proxy-bar").classList.toggle("hidden", !useProxy);
+  $("#proxy-btn").classList.toggle("active", !!useProxy);
   $("#embed-banner").classList.add("hidden");
-  if (blocked) {
+  if (showCard) {
     $("#blocked-title").textContent = `「${hostnameOf(url)}」はこのままでは表示できません`;
     clearTimeout(loadTimer);
     $("#loading-bar").classList.remove("active"); $("#loading-bar").classList.add("done");
@@ -320,9 +390,11 @@ function loadPage(url) {
   clearTimeout(loadTimer);
   loadTimer = setTimeout(() => {
     bar.classList.remove("active"); bar.classList.add("done");
-    $("#embed-banner-text").textContent = "読み込みに時間がかかっています。表示されない場合は、リーダーモードで本文を読めます。";
+    $("#embed-banner-text").textContent = useProxy
+      ? "プロキシ経由の読み込みに時間がかかっています。表示されない場合はリーダーか外部表示を試してください。"
+      : "読み込みに時間がかかっています。表示されない場合は、リーダーモードで本文を読めます。";
     $("#embed-banner").classList.remove("hidden");
-  }, 7000);
+  }, 9000);
   if (frame.dataset.current !== target) { frame.dataset.current = target; frame.src = target; }
   else { bar.classList.remove("active"); bar.classList.add("done"); clearTimeout(loadTimer); }
 }
@@ -335,6 +407,8 @@ function navigate(tab, url, push = true) {
   if (!tab || !url) return;
   tab.url = url;
   tab.viewMode = "web";
+  tab.forceProxy = false;
+  tab.proxyOff = false;
   if (push) {
     tab.history = tab.history.slice(0, tab.hIndex + 1);
     if (tab.history[tab.hIndex] !== url) tab.history.push(url);
@@ -870,6 +944,8 @@ function syncSettingsUI() {
   $("#set-panel-side").value = s.panelSide;
   $("#set-panel-width").value = s.panelWidth; $("#panelwidth-val").textContent = s.panelWidth + "px";
   $("#set-custom-css").value = s.customCss;
+  $("#set-proxy-url").value = s.proxyUrl || "";
+  $("#proxy-status").textContent = normalizeProxyUrl(s.proxyUrl) ? "設定済み：埋め込み不可サイトもこの中で開きます 🛰" : "未設定：埋め込み不可サイトはリーダー／外部表示になります。";
   $("#set-api-key").value = s.apiKey;
   $("#set-api-endpoint").value = s.apiEndpoint;
   $("#set-api-model").value = s.apiModel;
@@ -947,6 +1023,18 @@ function bindSettings() {
       $("#api-status").textContent = res.ok ? "接続できました ✓" : `接続エラー (${res.status})。キーやエンドポイントを確認してください。`;
     } catch (e) { $("#api-status").textContent = "接続できませんでした：" + e.message + "（CORS制限の可能性）"; }
   });
+  on("#proxy-save", "click", async () => {
+    const v = $("#set-proxy-url").value.trim();
+    if (!v) { s().proxyUrl = ""; save(); syncSettingsUI(); toast("プロキシを未設定にしました"); return; }
+    await saveProxyFrom($("#set-proxy-url"), $("#proxy-status"));
+  });
+  on("#proxy-test", "click", async () => {
+    $("#proxy-status").textContent = "接続テスト中…";
+    try { await testProxy($("#set-proxy-url").value); $("#proxy-status").textContent = "接続できました ✓（保存は「保存」ボタンで）"; }
+    catch (e) { $("#proxy-status").textContent = "接続できませんでした：" + (e.message || e); }
+  });
+  on("#proxy-clear", "click", () => { s().proxyUrl = ""; save(); syncSettingsUI(); toast("プロキシ設定を削除しました"); });
+  on("#proxy-setup-open", "click", () => openProxySetup());
   on("#export-settings", "click", () => {
     const copy = JSON.parse(JSON.stringify(state));
     if (copy.settings) copy.settings.apiKey = ""; // キーは書き出さない
@@ -1045,6 +1133,31 @@ function bindEvents() {
   $("#blocked-external").addEventListener("click", () => openExternal(activeTab()?.url));
   $("#blocked-search").addEventListener("click", () => {
     const t = activeTab(); if (t) openSearch(hostnameOf(t.url) + " " + titleOf(t.url), true);
+  });
+  $("#blocked-proxy-setup").addEventListener("click", openProxySetup);
+  $("#proxy-close").addEventListener("click", closeProxySetup);
+  $("#proxy-setup-cancel").addEventListener("click", closeProxySetup);
+  $("#proxy-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeProxySetup(); });
+  $("#proxy-setup-save").addEventListener("click", async () => {
+    if (await saveProxyFrom($("#proxy-setup-url"), $("#proxy-setup-status"))) setTimeout(closeProxySetup, 900);
+  });
+  $("#proxy-btn").addEventListener("click", () => {
+    const t = activeTab();
+    if (!t || t.url.startsWith("about:")) { toast("まずページを開いてください"); return; }
+    if (!proxyBase()) { openProxySetup(); return; }
+    const turningOn = !shouldUseProxy(t, t.url);
+    t.forceProxy = turningOn;
+    t.proxyOff = !turningOn;
+    save(); $("#page-frame").dataset.current = ""; showTab(t);
+    toast(turningOn ? "🛰 プロキシ表示に切り替えました" : "通常表示に戻しました");
+  });
+  $("#proxy-reader").addEventListener("click", () => toggleReader(true));
+  $("#proxy-external").addEventListener("click", () => openExternal(activeTab()?.url));
+  $("#proxy-off").addEventListener("click", () => {
+    const t = activeTab(); if (!t) return;
+    t.forceProxy = false; t.proxyOff = true; save(); $("#page-frame").dataset.current = "";
+    if (likelyBlocked(t.url)) { toast("プロキシを切るとこのサイトは表示できません"); }
+    showTab(t);
   });
   $("#reader-btn").addEventListener("click", () => toggleReader());
   $("#reader-close").addEventListener("click", () => toggleReader(false));
@@ -1390,6 +1503,7 @@ const CHAT_HELP = [
   "・URLやサイト名 → そのページを開く",
   "・「このページを要約して」→ 本文取得＋要約",
   "・「リーダーで読む」→ 現在のページを本文表示",
+  "・「プロキシ設定」→ サイトをこの中で開く設定",
   "・「12*8+4」や「3x+5=20」→ 計算・方程式",
   "・「ブックマークして」→ 現在のページを保存",
   "・「新しいタブ」「分割して」「コマンド」",
@@ -1432,6 +1546,7 @@ async function handleChat(text) {
       if (entry) { setPanelTab("chat"); return reply("要約をツール側に出した。\n" + $("#assist-result").textContent); }
       setPanelTab("chat"); return reply("本文を取得できなかった。外部で開いてコピーしてくれれば要約する。");
     }
+    if (/プロキシ/.test(q) || /サイト内で開|この中で開けるように/.test(q)) { openProxySetup(); return reply("プロキシ設定を開いた。無料で1回設定すれば、どのサイトもこの中で開ける。"); }
     if (/リーダー/.test(q) && /(読|開|表示|して)/.test(q)) { toggleReader(true); return reply("リーダーモードで本文を表示した。"); }
     if (/ブックマーク/.test(q)) {
       if (tab && !tab.url.startsWith("about:")) { addBookmark(titleOf(tab.url), tab.url); return reply("ブックマークに追加した ★"); }
@@ -1470,7 +1585,7 @@ async function handleChat(text) {
     }
     /* URL・サイト名 */
     if (!q.includes(" ") && (/^https?:\/\//i.test(q) || /^[^\s]+\.[a-z]{2,}([/?#].*)?$/i.test(q))) {
-      handleInput(q); return reply("開いた。表示できないサイトは「リーダーで読む」と指示してくれ。");
+      handleInput(q); return reply(proxyBase() ? "開いた。" : "開いた。表示できないサイトは「プロキシ設定」か「リーダーで読む」と指示してくれ。");
     }
     if ((m = q.match(/^(.+?)(を開いて|を見せて)$/))) {
       handleInput(m[1].trim()); return reply(`「${m[1].trim()}」を開いた。`);
@@ -1502,6 +1617,8 @@ const PALETTE_ACTIONS = [
   { label: "ホームへ", hint: "", fn: () => goHome() },
   { label: "検索する", hint: "入力した語で検索", fn: (q) => openSearch(q) },
   { label: "リーダーモード切替", hint: "本文だけ読む", fn: () => toggleReader() },
+  { label: "プロキシ設定（サイトをこの中で開く）", hint: "無料・1回だけ", fn: () => openProxySetup() },
+  { label: "プロキシ表示切替", hint: "現在のタブ", fn: () => $("#proxy-btn").click() },
   { label: "このページを要約", hint: "本文取得＋要約", fn: () => summarizeCurrentPage() },
   { label: "ハヤトとチャット", hint: "サイドパネル", fn: () => openChat() },
   { label: "アシストツールを開く", hint: "", fn: () => { if (!state.settings.panelOpen) window.__togglePanel?.(true); setPanelTab("tools"); } },
@@ -1578,10 +1695,12 @@ function loadSplit(input) {
   splitUrl = url;
   $("#split-bar").value = url;
   const blocked = likelyBlocked(url);
-  $("#split-blocked").classList.toggle("hidden", !blocked);
-  $("#split-frame").classList.toggle("hidden", blocked);
+  const useProxy = blocked && !!proxyBase();
+  $("#split-blocked").classList.toggle("hidden", !blocked || useProxy);
+  $("#split-frame").classList.toggle("hidden", blocked && !useProxy);
   $("#split-article").classList.add("hidden");
-  if (!blocked) $("#split-frame").src = embedUrl(url);
+  if (useProxy) $("#split-frame").src = proxyUrlFor(url);
+  else if (!blocked) $("#split-frame").src = embedUrl(url);
 }
 async function splitReader() {
   if (!splitUrl) return;

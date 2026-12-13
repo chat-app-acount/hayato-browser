@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Hayato Browser v2.0.1</title>
-<meta name="description" content="自分でカスタマイズ・改良できるブラウザ風アプリ v2.0.1。検索・リーダーモード・ハヤトチャット・Monica風サイドパネルを内蔵。">
+<title>Hayato Browser v2.1</title>
+<meta name="description" content="自分でカスタマイズ・改良できるブラウザ風アプリ v2.1。自前プロキシでどのサイトもこの中で開ける。検索・リーダー・ハヤトチャット内蔵。">
 <meta name="theme-color" content="#0f172a">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
@@ -20,7 +20,7 @@
     <button id="new-tab-btn" class="icon-btn" title="新しいタブ (Ctrl+T)" aria-label="新しいタブ">＋</button>
     <div class="tabbar-spacer"></div>
     <button id="playground-btn" class="icon-btn wide" title="コード実験場を開く" aria-label="コード実験場を開く">&lt;/&gt;</button>
-    <span class="version-badge" title="バージョン">v2.0.1</span>
+    <span class="version-badge" title="バージョン">v2.1</span>
     <button id="palette-btn" class="icon-btn" title="コマンドパレット (Ctrl+K)" aria-label="コマンドパレット">⌘</button>
     <button id="help-btn" class="icon-btn" title="ヘルプ・ショートカット" aria-label="ヘルプ">？</button>
   </div>
@@ -38,6 +38,7 @@
     </form>
     <div id="address-suggest" class="hidden" role="listbox" aria-label="候補"></div>
     <button id="reader-btn" class="icon-btn" title="リーダーモード（本文だけ読む）" aria-label="リーダーモード">📖</button>
+    <button id="proxy-btn" class="icon-btn" title="プロキシ表示の切替（サイトをこの中で開く）" aria-label="プロキシ表示切替">🛰</button>
     <button id="split-btn" class="icon-btn" title="分割表示" aria-label="分割表示">◫</button>
     <button id="external-btn" class="icon-btn" title="外部ブラウザで開く" aria-label="外部で開く">↗</button>
     <div class="toolbar-group" role="group" aria-label="表示倍率">
@@ -97,7 +98,7 @@
               <div class="note-meta"><span id="home-notes-count">0文字</span></div>
             </div>
           </div>
-          <p class="home-footnote">Hayato Browser v2.0.1 — 検索・リーダー・チャットまでこの中で。自分で改良できるブラウザ風アプリ。🛠 改良モードから色・配置・機能を自由に変えられます。</p>
+          <p class="home-footnote">Hayato Browser v2.1 — 検索・リーダー・チャットまでこの中で。自分で改良できるブラウザ風アプリ。🛠 改良モードから色・配置・機能を自由に変えられます。</p>
         </div>
       </div>
 
@@ -109,13 +110,21 @@
           <button id="embed-external" class="text-btn">外部で開く ↗</button>
           <button id="embed-dismiss" class="text-btn">閉じる</button>
         </div>
+        <div id="proxy-bar" class="hidden" role="status">
+          <span class="badge">🛰 プロキシ表示中</span>
+          <span id="proxy-bar-text">あなたのプロキシ経由でこの中で表示しています。</span>
+          <button id="proxy-reader" class="primary-btn small">📖 リーダー</button>
+          <button id="proxy-external" class="text-btn">外部で開く ↗</button>
+          <button id="proxy-off" class="text-btn">プロキシを切る</button>
+        </div>
         <div id="blocked-card" class="hidden">
           <div class="blocked-inner">
             <div class="blocked-icon">🛡</div>
             <h2 id="blocked-title">このサイトは埋め込み表示できません</h2>
-            <p id="blocked-desc">サイト側がこのアプリ内での表示を拒否しています。でも大丈夫——本文はリーダーモードでこの中で読めます。</p>
+            <p id="blocked-desc">サイト側がこのアプリ内での表示を拒否しています。無料の自前プロキシを1回設定すれば、このサイトもこの中でそのまま開けます。本文だけならリーダーモードでも読めます。</p>
             <div class="blocked-actions">
-              <button id="blocked-reader" class="primary-btn">📖 リーダーで読む</button>
+              <button id="blocked-proxy-setup" class="primary-btn">🛰 サイト内で開けるようにする（無料・1回だけ設定）</button>
+              <button id="blocked-reader" class="primary-btn ghost">📖 リーダーで読む</button>
               <button id="blocked-external" class="primary-btn ghost">外部で開く ↗</button>
               <button id="blocked-search" class="primary-btn ghost">🔍 検索で探す</button>
             </div>
@@ -310,7 +319,7 @@
 <div id="settings-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="改良モード">
   <div class="modal">
     <div class="modal-head">
-      <strong>🛠 改良モード</strong><span class="version-badge">v2.0.1</span><span class="modal-sub">このブラウザを、自分の好きなように作り変えられます。変更は自動保存されます。</span>
+      <strong>🛠 改良モード</strong><span class="version-badge">v2.1</span><span class="modal-sub">このブラウザを、自分の好きなように作り変えられます。変更は自動保存されます。</span>
       <button id="settings-close" class="icon-btn" aria-label="閉じる">✕</button>
     </div>
     <div class="settings-layout">
@@ -320,6 +329,7 @@
         <button data-sec="panel" class="settings-tab">✦ サイドパネル</button>
         <button data-sec="css" class="settings-tab">&lt;/&gt; カスタムCSS</button>
         <button data-sec="actions" class="settings-tab">⚡ クイックアクション</button>
+        <button data-sec="proxy" class="settings-tab">🛰 プロキシ</button>
         <button data-sec="api" class="settings-tab">🔑 AI API</button>
         <button data-sec="data" class="settings-tab">💾 データ</button>
       </nav>
@@ -374,6 +384,18 @@
           <label class="field">プロンプト<textarea id="ca-prompt" placeholder="次の文章を丁寧な敬語に直してください：{input}"></textarea></label>
           <button id="ca-add" class="primary-btn small">＋ アクションを追加</button>
         </section>
+        <section data-sec="proxy" class="settings-sec">
+          <h3>🛰 自前プロキシ（サイトをこの中で開く）</h3>
+          <p class="hint">Cloudflare Workers（無料）にあなた専用のプロキシを1回置くと、埋め込みを拒否するサイトもこの中でそのまま開けます。設定はこの端末のlocalStorageにのみ保存されます。</p>
+          <label class="field">プロキシURL<input type="text" id="set-proxy-url" placeholder="https://hayato-proxy.あなたの名前.workers.dev" autocomplete="off" spellcheck="false"></label>
+          <div class="row-gap wrap">
+            <button id="proxy-save" class="primary-btn small">保存</button>
+            <button id="proxy-test" class="text-btn">接続テスト</button>
+            <button id="proxy-clear" class="text-btn danger">削除</button>
+            <button id="proxy-setup-open" class="text-btn">セットアップ手順を開く</button>
+          </div>
+          <p id="proxy-status" class="hint"></p>
+        </section>
         <section data-sec="api" class="settings-sec">
           <h3>AI API（任意）</h3>
           <p class="hint">OpenAI互換APIのキーを入れると、サイドパネルで本当に自動生成できます。キーは<strong>この端末のlocalStorageにのみ</strong>保存され、送信先はあなたが指定したエンドポイントだけです。共有端末では使わないでください。</p>
@@ -404,6 +426,37 @@
   </div>
 </div>
 
+<!-- ===== プロキシ セットアップ ===== -->
+<div id="proxy-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="プロキシのセットアップ">
+  <div class="modal narrow">
+    <div class="modal-head"><strong>🛰 サイト内で開けるようにする</strong><button id="proxy-close" class="icon-btn" aria-label="閉じる">✕</button></div>
+    <div class="dialog-body proxy-setup-body">
+      <p>無料のCloudflare Workersに、あなた専用のプロキシを1回だけ置きます。終わればGitHubもSNSも、この中でそのまま開けます。</p>
+      <ol class="proxy-steps">
+        <li>下のボタンからCloudflareへデプロイします（無料アカウントが必要。案内に従って進めてください）。<br>
+          <a class="primary-btn small" href="https://deploy.workers.cloudflare.com/?url=https://github.com/chat-app-acount/hayato-browser" target="_blank" rel="noopener">Cloudflareへデプロイ ↗</a></li>
+        <li>デプロイが終わると <code>https://hayato-proxy.〜.workers.dev</code> のようなURLが表示されます。それをコピーしてください。</li>
+        <li>下に貼り付けて「接続テスト＋保存」を押してください。</li>
+      </ol>
+      <details>
+        <summary>手動で作る場合（デプロイボタンが使えないとき）</summary>
+        <ol class="proxy-steps">
+          <li><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflareダッシュボード</a> → Workers &amp; Pages → Create → Worker を作成（名前は <code>hayato-proxy</code>）。</li>
+          <li>GitHubリポジトリの <code>proxy/worker.js</code> の中身を全部コピーして、エディタに貼り付け。</li>
+          <li>Deploy を押して、表示されたURLをコピー。</li>
+        </ol>
+      </details>
+      <label class="field">プロキシURL<input type="text" id="proxy-setup-url" placeholder="https://hayato-proxy.あなたの名前.workers.dev" autocomplete="off" spellcheck="false"></label>
+      <p id="proxy-setup-status" class="hint"></p>
+      <div class="row-gap end">
+        <button id="proxy-setup-cancel" class="text-btn">あとで</button>
+        <button id="proxy-setup-save" class="primary-btn small">接続テスト＋保存</button>
+      </div>
+      <p class="hint">※ プロキシ経由で開いたページのURLは、あなたのWorkerを通ります（第三者の公開プロキシは使いません）。ログイン・決済・DRM動画などはサイト側の制限で動かないことがあります。</p>
+    </div>
+  </div>
+</div>
+
 <!-- ===== ヘルプ ===== -->
 <div id="help-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="ヘルプ">
   <div class="modal narrow">
@@ -426,7 +479,7 @@
       <h3>制限について（正直な話）</h3>
       <ul>
         <li>これは本物のブラウザエンジンではなく、Webページの中で動く「ブラウザ風アプリ」です。</li>
-        <li>検索はBing／Google（埋め込み対応形式）でこの中で完結します。GitHub・SNSなど埋め込みを拒否するサイトは、📖リーダーモードで本文をこの中で読めます（ログインが必要なページ等は外部で開く必要があります）。YouTubeは自動で埋め込み用URLに変換します。</li>
+        <li>検索はBing／Google（埋め込み対応形式）でこの中で完結します。GitHub・SNSなど埋め込みを拒否するサイトは、🛰自前プロキシ（無料・1回だけ設定）を入れればこの中でそのまま開けます。未設定でも📖リーダーモードで本文は読めます。YouTubeは自動で埋め込み用URLに変換します。デスクトップ版（Electron）では設定なしで全サイトがこの中で開きます。</li>
         <li>埋め込み先ページの中身（本文検索・自動入力など）には、セキュリティ上アクセスできません。</li>
         <li>AI自動生成は、自分のAPIキーを設定したときだけ本当に動きます。未設定時はローカル処理＋外部AIへのプロンプト連携です。偽のAI回答は出しません。</li>
       </ul>

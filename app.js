@@ -9,19 +9,33 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STORE_KEY = "hayato-browser-v1";
 
+const APP_VERSION = "2.0";
+/* Bingは埋め込み可。Googleは igu=1 付きなら埋め込み可（2026-12-13実測）。
+   DuckDuckGo/Yahoo! JAPANは埋め込み拒否のため外部で開く。 */
 const SEARCH_ENGINES = {
-  google: { name: "Google", url: "https://www.google.com/search?q=" },
-  bing: { name: "Bing", url: "https://www.bing.com/search?q=" },
-  duckduckgo: { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=" },
-  yahoo: { name: "Yahoo! JAPAN", url: "https://search.yahoo.co.jp/search?p=" },
+  bing: { name: "Bing", url: "https://www.bing.com/search?q=", embeddable: true },
+  google: { name: "Google", url: "https://www.google.com/search?igu=1&q=", embeddable: true },
+  duckduckgo: { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=", embeddable: false },
+  yahoo: { name: "Yahoo! JAPAN", url: "https://search.yahoo.co.jp/search?p=", embeddable: false },
 };
+function searchEngine() { return SEARCH_ENGINES[state.settings.searchEngine] || SEARCH_ENGINES.bing; }
+function searchUrl(q) { return searchEngine().url + encodeURIComponent(q); }
+function isSearchQuery(input) {
+  const q = String(input || "").trim();
+  if (!q) return false;
+  if (/^(https?|about|data):/i.test(q)) return false;
+  if (/^localhost(:\d+)?(\/|$)/i.test(q)) return false;
+  return !(/^[^\s]+\.[a-z]{2,}([/?#].*)?$/i.test(q) && !q.includes(" "));
+}
 /* 埋め込み（iframe）を拒否することが多いドメイン */
 const EMBED_BLOCKERS = [
   "google.com", "google.co.jp", "github.com", "facebook.com", "instagram.com",
   "twitter.com", "x.com", "chatgpt.com", "claude.ai", "gemini.google.com",
   "amazon.co.jp", "amazon.com", "netflix.com", "line.me", "notion.so",
-  "docs.google.com", "drive.google.com", "mail.google.com", "apple.com",
-  "microsoft.com", "live.com", "yahoo.co.jp", "rakuten.co.jp",
+  "docs.google.com", "drive.google.com", "mail.google.com", "accounts.google.com",
+  "apple.com", "microsoft.com", "live.com", "yahoo.co.jp", "search.yahoo.co.jp",
+  "rakuten.co.jp", "duckduckgo.com", "youtube.com", "monica.im", "deepl.com",
+  "translate.google.com", "weathernews.jp",
 ];
 const THEME_PRESETS = [
   { name: "ミッドナイト", mode: "dark", accent: "#4f7cff", bg: "#0f172a" },
@@ -38,7 +52,7 @@ function defaultState() {
   return {
     settings: {
       themeMode: "dark", accent: "#4f7cff", bg: "#0f172a", fontSize: 15, radius: 12,
-      searchEngine: "google", homepage: "", tabPosition: "top", showBookmarkBar: true,
+      searchEngine: "bing", homepage: "", tabPosition: "top", showBookmarkBar: true,
       restoreTabs: true, confirmClose: false, panelSide: "right", panelWidth: 360,
       panelOpen: window.innerWidth > 900, customCss: "", zoom: 1,
       apiKey: "", apiEndpoint: "https://api.openai.com/v1", apiModel: "gpt-4o-mini",
@@ -49,7 +63,7 @@ function defaultState() {
       { id: uid(), title: "YouTube", url: "https://www.youtube.com/" },
       { id: uid(), title: "GitHub", url: "https://github.com/" },
     ],
-    history: [], savedPages: [], notes: "",
+    history: [], savedPages: [], notes: "", chat: [], panelTab: "chat",
     shortcuts: [
       { id: uid(), name: "YouTube", url: "https://www.youtube.com/", color: "#e62117" },
       { id: uid(), name: "Wikipedia", url: "https://ja.wikipedia.org/", color: "#5b6b85" },
@@ -118,8 +132,7 @@ function normalizeInput(input) {
   if (/^localhost(:\d+)?(\/|$)/i.test(q)) return "http://" + q;
   const looksLikeDomain = /^[^\s]+\.[a-z]{2,}([/?#].*)?$/i.test(q) && !q.includes(" ");
   if (looksLikeDomain) return "https://" + q;
-  const engine = SEARCH_ENGINES[state.settings.searchEngine] || SEARCH_ENGINES.google;
-  return engine.url + encodeURIComponent(q);
+  return searchUrl(q);
 }
 function hostnameOf(url) { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } }
 function titleOf(url) {
@@ -131,6 +144,7 @@ function titleOf(url) {
     if (h.includes("google.") && u.pathname.includes("search")) return "検索: " + (u.searchParams.get("q") || "");
     if (h.includes("bing.com")) return "検索: " + (u.searchParams.get("q") || "");
     if (h.includes("duckduckgo.com")) return "検索: " + (u.searchParams.get("q") || "");
+    if (h.includes("yahoo.co.jp")) return "検索: " + (u.searchParams.get("p") || "");
     if (h.includes("youtube")) return "YouTube";
     if (h.includes("wikipedia")) return decodeURIComponent(u.pathname.split("/").pop() || "Wikipedia").replace(/_/g, " ");
   } catch { /* noop */ }
@@ -166,9 +180,14 @@ function embedUrl(url) {
   return url;
 }
 function likelyBlocked(url) {
-  const h = hostnameOf(url);
-  if (embedUrl(url) !== url) return false;
-  return EMBED_BLOCKERS.some((d) => h === d || h.endsWith("." + d));
+  if (!url || url.startsWith("about:")) return false;
+  try {
+    const u = new URL(url); const h = u.hostname.replace(/^www\./, "");
+    if (h === "bing.com" && u.pathname.startsWith("/search")) return false;
+    if ((h === "google.com" || h === "google.co.jp") && u.pathname.startsWith("/search") && u.searchParams.get("igu") === "1") return false;
+    if (embedUrl(url) !== url) return false; // YouTube埋め込み・Googleマップ埋め込み等
+    return EMBED_BLOCKERS.some((d) => h === d || h.endsWith("." + d));
+  } catch { return false; }
 }
 
 /* ---------- 外観適用 ---------- */
@@ -191,6 +210,8 @@ function applySettings() {
   applyZoom();
   const hasApi = !!s.apiKey;
   $("#panel-mode-badge").textContent = hasApi ? "AI接続可" : "ローカル処理";
+  const cn = $("#chat-mode-note");
+  if (cn) cn.textContent = hasApi ? "AI接続中：自由に質問できます（コマンドも使えます）" : "ローカルコマンドで動作中。「ヘルプ」でできることを表示";
   $("#ai-run").classList.toggle("hidden", !hasApi);
 }
 function applyZoom() {
@@ -257,9 +278,11 @@ let loadTimer = null;
 function showTab(tab) {
   if (!tab) return;
   const url = tab.url;
+  const readerOn = tab.viewMode === "reader" && !url.startsWith("about:");
   $("#home-view").classList.toggle("hidden", url !== "about:home");
   $("#playground-view").classList.toggle("hidden", url !== "about:playground");
-  $("#web-view").classList.toggle("hidden", url === "about:home" || url === "about:playground");
+  $("#reader-view").classList.toggle("hidden", !readerOn);
+  $("#web-view").classList.toggle("hidden", readerOn || url === "about:home" || url === "about:playground");
   const bar = $("#address-bar");
   bar.value = url.startsWith("about:") ? "" : url;
   $("#address-icon").textContent = url.startsWith("https://") ? "🔒" : url.startsWith("about:") ? "⌂" : "🔍";
@@ -268,24 +291,30 @@ function showTab(tab) {
   updateBookmarkStar();
   if (url === "about:home") { renderHome(); return; }
   if (url === "about:playground") { renderPlayground(); return; }
+  if (readerOn) { openReader(tab, url); return; }
   loadPage(url);
 }
 function loadPage(url) {
   const frame = $("#page-frame");
   const target = embedUrl(url);
-  $("#embed-banner").classList.toggle("hidden", !likelyBlocked(url));
-  if (likelyBlocked(url)) {
-    $("#embed-banner-text").textContent = `「${hostnameOf(url)}」は埋め込み表示を拒否する可能性が高いサイトです。真っ白な場合は外部で開いてください。`;
+  const blocked = likelyBlocked(url);
+  $("#blocked-card").classList.toggle("hidden", !blocked);
+  $("#iframe-wrap").classList.toggle("hidden", blocked);
+  $("#embed-banner").classList.add("hidden");
+  if (blocked) {
+    $("#blocked-title").textContent = `「${hostnameOf(url)}」はこのままでは表示できません`;
+    clearTimeout(loadTimer);
+    $("#loading-bar").classList.remove("active"); $("#loading-bar").classList.add("done");
+    if (frame.dataset.current !== "about:blank") { frame.dataset.current = "about:blank"; frame.src = "about:blank"; }
+    return;
   }
   const bar = $("#loading-bar");
   bar.classList.remove("done"); bar.classList.add("active");
   clearTimeout(loadTimer);
   loadTimer = setTimeout(() => {
     bar.classList.remove("active"); bar.classList.add("done");
-    if (!likelyBlocked(url)) {
-      $("#embed-banner-text").textContent = "読み込みに時間がかかっています。表示されない場合は、サイト側が埋め込みを拒否している可能性があります。";
-      $("#embed-banner").classList.remove("hidden");
-    }
+    $("#embed-banner-text").textContent = "読み込みに時間がかかっています。表示されない場合は、リーダーモードで本文を読めます。";
+    $("#embed-banner").classList.remove("hidden");
   }, 7000);
   if (frame.dataset.current !== target) { frame.dataset.current = target; frame.src = target; }
   else { bar.classList.remove("active"); bar.classList.add("done"); clearTimeout(loadTimer); }
@@ -298,6 +327,7 @@ $("#page-frame").addEventListener("load", () => {
 function navigate(tab, url, push = true) {
   if (!tab || !url) return;
   tab.url = url;
+  tab.viewMode = "web";
   if (push) {
     tab.history = tab.history.slice(0, tab.hIndex + 1);
     if (tab.history[tab.hIndex] !== url) tab.history.push(url);
@@ -510,7 +540,7 @@ function showContextMenu(x, y, items) {
 }
 function hideContextMenu() { $("#context-menu").classList.add("hidden"); }
 document.addEventListener("click", (e) => { if (!e.target.closest("#context-menu")) hideContextMenu(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideContextMenu(); closeDrawer(); $("#find-bar").classList.add("hidden"); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideContextMenu(); closeDrawer(); $("#find-bar").classList.add("hidden"); closePalette(); hideSuggestions(); } });
 
 let dialogCallback = null;
 function openDialog(title, name, url, cb) {
@@ -531,8 +561,7 @@ function runFind() {
   if (tab && !tab.url.startsWith("about:")) {
     count.innerHTML = `埋め込み内は検索不可 <button class="text-btn" id="find-site">サイト内検索 ↗</button>`;
     $("#find-site").onclick = () => {
-      const engine = SEARCH_ENGINES[state.settings.searchEngine];
-      newTab(engine.url + encodeURIComponent(`site:${hostnameOf(tab.url)} ${q}`));
+      openSearch(`site:${hostnameOf(tab.url)} ${q}`, true);
     };
     return;
   }
@@ -925,7 +954,7 @@ function bindSettings() {
       const keepKey = state.settings.apiKey;
       const base = defaultState();
       state = { ...base, ...data, settings: { ...base.settings, ...data.settings, apiKey: keepKey } };
-      save(); applySettings(); syncSettingsUI(); renderTabs(); renderBookmarkBar(); renderCustomActions(); showTab(activeTab());
+      save(); applySettings(); syncSettingsUI(); renderTabs(); renderBookmarkBar(); renderCustomActions(); renderChat(); setPanelTab(state.panelTab || "chat"); showTab(activeTab());
       toast("データを読み込みました");
     } catch { toast("読み込みに失敗しました"); }
     e.target.value = "";
@@ -936,7 +965,7 @@ function bindSettings() {
     if (!confirm("すべてのデータ（タブ・ブックマーク・履歴・設定・メモ）を初期化します。よろしいですか？")) return;
     localStorage.removeItem(STORE_KEY);
     state = defaultState(); save();
-    applySettings(); syncSettingsUI(); renderBookmarkBar(); renderCustomActions();
+    applySettings(); syncSettingsUI(); renderBookmarkBar(); renderCustomActions(); renderChat(); setPanelTab("chat");
     state.tabs = []; newTab("about:home");
     toast("初期化しました");
   });
@@ -987,14 +1016,13 @@ function bindEvents() {
   $("#home-btn").addEventListener("click", goHome);
   $("#address-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const url = normalizeInput($("#address-bar").value);
-    if (url) navigate(activeTab(), url);
+    hideSuggestions();
+    handleInput($("#address-bar").value);
     $("#address-bar").blur();
   });
   $("#home-search-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const url = normalizeInput($("#home-search").value);
-    if (url) navigate(activeTab(), url);
+    handleInput($("#home-search").value);
   });
   $("#bookmark-toggle").addEventListener("click", () => {
     const t = activeTab(); if (!t || t.url.startsWith("about:")) return;
@@ -1005,6 +1033,22 @@ function bindEvents() {
   });
   $("#external-btn").addEventListener("click", () => openExternal(activeTab()?.url));
   $("#embed-external").addEventListener("click", () => openExternal(activeTab()?.url));
+  $("#embed-reader").addEventListener("click", () => toggleReader(true));
+  $("#blocked-reader").addEventListener("click", () => toggleReader(true));
+  $("#blocked-external").addEventListener("click", () => openExternal(activeTab()?.url));
+  $("#blocked-search").addEventListener("click", () => {
+    const t = activeTab(); if (t) openSearch(hostnameOf(t.url) + " " + titleOf(t.url), true);
+  });
+  $("#reader-btn").addEventListener("click", () => toggleReader());
+  $("#reader-close").addEventListener("click", () => toggleReader(false));
+  $("#reader-external").addEventListener("click", () => openExternal(activeTab()?.url));
+  $("#reader-copy").addEventListener("click", () => {
+    const c = readerCache.get(activeTab()?.url);
+    copyText(c ? c.text : $("#reader-article").innerText, "本文をコピーしました");
+  });
+  $("#reader-summarize").addEventListener("click", () => summarizeCurrentPage());
+  $("#split-btn").addEventListener("click", () => toggleSplit());
+  $("#palette-btn").addEventListener("click", openPalette);
   $("#embed-dismiss").addEventListener("click", () => $("#embed-banner").classList.add("hidden"));
   $("#save-page-btn").addEventListener("click", saveCurrentPage);
   $("#bookmarks-btn").addEventListener("click", () => openDrawer("bookmarks"));
@@ -1040,7 +1084,7 @@ function bindEvents() {
   const togglePanel = (force) => {
     state.settings.panelOpen = force !== undefined ? force : !state.settings.panelOpen;
     save(); applySettings();
-    if (state.settings.panelOpen && window.innerWidth > 620) $("#assist-input").focus();
+    if (state.settings.panelOpen && window.innerWidth > 620) (state.panelTab === "tools" ? $("#assist-input") : $("#chat-input")).focus();
   };
   $("#panel-toggle").addEventListener("click", () => togglePanel());
   $("#panel-close").addEventListener("click", () => togglePanel(false));
@@ -1128,7 +1172,8 @@ function bindEvents() {
     if (mod && e.key.toLowerCase() === "t") { e.preventDefault(); newTab("about:home"); }
     else if (mod && e.key.toLowerCase() === "w") { e.preventDefault(); closeTab(state.activeTabId); }
     else if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); $("#address-bar").focus(); $("#address-bar").select(); }
-    else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); togglePanel(); }
+    else if (mod && e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); togglePanel(); }
+    else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
     else if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); const t = activeTab(); if (t) addBookmark(titleOf(t.url), t.url); }
     else if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); $("#find-bar").classList.remove("hidden"); $("#find-input").focus(); }
     else if (mod && /^[1-9]$/.test(e.key)) {
@@ -1142,6 +1187,548 @@ function bindEvents() {
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applySettings);
 }
 
+
+/* ============================================================
+   v2.0: 検索をこの中で完結 / リーダー / ハヤトチャット /
+   コマンドパレット / 分割表示 / アドレス候補
+   ============================================================ */
+
+/* ---------- 入力の振り分け（検索・URL・外部エンジン） ---------- */
+function openSearch(query, newTabFlag = false) {
+  const q = String(query || "").trim();
+  if (!q) return;
+  const engine = searchEngine();
+  if (!engine.embeddable) {
+    toast(`${engine.name}は埋め込み不可のため外部で開きます（設定でBing/Googleにするとこの中で検索できます）`);
+    window.open(searchUrl(q), "_blank", "noopener");
+    return;
+  }
+  if (newTabFlag) newTab(searchUrl(q));
+  else navigate(activeTab(), searchUrl(q));
+}
+function handleInput(input, opts = {}) {
+  const q = String(input || "").trim();
+  if (!q) return;
+  if (opts.external) {
+    const url = normalizeInput(q);
+    if (url) window.open(url, "_blank", "noopener");
+    return;
+  }
+  if (isSearchQuery(q)) { openSearch(q, !!opts.newTab); return; }
+  const url = normalizeInput(q);
+  if (!url) return;
+  if (opts.newTab) newTab(url); else navigate(activeTab(), url);
+}
+
+/* ---------- リーダーモード ---------- */
+const readerCache = new Map(); // url -> {title, text, html}
+function parseReaderText(raw, url) {
+  let title = titleOf(url), body = String(raw || "");
+  const titleMatch = body.match(/^Title:\s*(.+)$/m);
+  if (titleMatch) title = titleMatch[1].trim();
+  const marker = body.indexOf("Markdown Content:");
+  if (marker >= 0) body = body.slice(marker + "Markdown Content:".length);
+  else body = body.replace(/^Title:.*$/m, "").replace(/^URL Source:.*$/m, "").replace(/^Published Time:.*$/m, "");
+  return { title, text: body.trim() };
+}
+/* Markdownを安全にHTML化（先にエスケープし、許可した記法だけ変換） */
+function renderMarkdownSafe(md) {
+  const lines = String(md || "").split("\n");
+  const out = [];
+  let inList = false, inCode = false;
+  const inline = (t) => esc(t)
+    .replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g, (m, alt, src) => `<img alt="${alt}" src="${src}" loading="lazy">`)
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (m, label, href) => `<a href="${href}" data-reader-link="${href}">${label}</a>`)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (/^```/.test(line)) { out.push(inCode ? "</code></pre>" : "<pre><code>"); inCode = !inCode; continue; }
+    if (inCode) { out.push(esc(line)); continue; }
+    if (!line.trim()) { if (inList) { out.push("</ul>"); inList = false; } continue; }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { if (inList) { out.push("</ul>"); inList = false; } const lv = Math.min(h[1].length + 1, 5); out.push(`<h${lv}>${inline(h[2])}</h${lv}>`); continue; }
+    if (/^[-*]\s+/.test(line)) { if (!inList) { out.push("<ul>"); inList = true; } out.push(`<li>${inline(line.replace(/^[-*]\s+/, ""))}</li>`); continue; }
+    if (inList) { out.push("</ul>"); inList = false; }
+    if (/^---+$/.test(line)) { out.push("<hr>"); continue; }
+    out.push(`<p>${inline(line.replace(/^>\s?/, ""))}</p>`);
+  }
+  if (inList) out.push("</ul>");
+  if (inCode) out.push("</code></pre>");
+  return out.join("\n");
+}
+async function fetchReader(url) {
+  if (readerCache.has(url)) return readerCache.get(url);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) { // 失敗時は1回だけ再試行
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 25000);
+      const res = await fetch("https://r.jina.ai/" + url, { signal: ctrl.signal, headers: { "Accept": "text/plain" } });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const raw = await res.text();
+      if (!raw || raw.trim().length < 20) throw new Error("本文を取得できませんでした");
+      const parsed = parseReaderText(raw, url);
+      const entry = { title: parsed.title, text: parsed.text, html: renderMarkdownSafe(parsed.text) };
+      readerCache.set(url, entry);
+      return entry;
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+  throw lastErr || new Error("取得に失敗しました");
+}
+async function openReader(tab, url) {
+  const article = $("#reader-article");
+  $("#reader-url").textContent = url;
+  const cached = readerCache.get(url);
+  if (cached) {
+    article.innerHTML = `<h1>${esc(cached.title)}</h1>` + cached.html;
+    bindReaderLinks(article);
+    return cached;
+  }
+  article.innerHTML = `<p class="reader-loading">📖 本文を取得しています…（${esc(hostnameOf(url))}）</p>`;
+  try {
+    const entry = await fetchReader(url);
+    if (activeTab() !== tab || tab.url !== url || tab.viewMode !== "reader") return entry;
+    article.innerHTML = `<h1>${esc(entry.title)}</h1>` + entry.html;
+    bindReaderLinks(article);
+    return entry;
+  } catch (e) {
+    if (activeTab() === tab && tab.viewMode === "reader") {
+      article.innerHTML = `<div class="reader-error"><h2>本文を取得できませんでした</h2>
+        <p>理由: ${esc(e.message || "不明")}。ログインが必要なページや、取得を拒否するサイトでは読めないことがあります。</p>
+        <button class="primary-btn" id="reader-error-external">外部で開く ↗</button>
+        <button class="text-btn" id="reader-error-retry">もう一度試す</button></div>`;
+      $("#reader-error-external").onclick = () => openExternal(url);
+      $("#reader-error-retry").onclick = () => { readerCache.delete(url); openReader(tab, url); };
+    }
+    return null; // エラーは画面に表示済み。未処理例外にしない
+  }
+}
+function bindReaderLinks(root) {
+  $$("a[data-reader-link]", root).forEach((a) => a.addEventListener("click", (e) => {
+    e.preventDefault();
+    navigate(activeTab(), a.dataset.readerLink);
+  }));
+}
+function toggleReader(force) {
+  const tab = activeTab();
+  if (!tab || tab.url.startsWith("about:")) { toast("リーダーで読めるページを開いてください"); return; }
+  const on = force !== undefined ? force : tab.viewMode !== "reader";
+  tab.viewMode = on ? "reader" : "web";
+  save(); showTab(tab);
+}
+async function summarizeCurrentPage() {
+  const tab = activeTab();
+  if (!tab || tab.url.startsWith("about:")) { toast("要約できるページを開いてください"); return null; }
+  setPanelTab("tools");
+  if (!state.settings.panelOpen) window.__togglePanel?.(true);
+  setResult("📖 本文を取得して要約しています…");
+  try {
+    const entry = await fetchReader(tab.url);
+    $("#assist-input").value = entry.text.slice(0, 20000);
+    $("#assist-count").textContent = $("#assist-input").value.length + "文字";
+    toolSummarize();
+    return entry;
+  } catch (e) {
+    setResult(`本文を取得できませんでした（${e.message}）。\n外部で開いて本文をコピーし、ここに貼り付けると要約できます。`, "エラー");
+    return null;
+  }
+}
+
+/* ---------- サイドパネル切替（チャット/ツール） ---------- */
+function setPanelTab(which) {
+  state.panelTab = which === "tools" ? "tools" : "chat";
+  $("#panel-tab-chat").classList.toggle("active", state.panelTab === "chat");
+  $("#panel-tab-tools").classList.toggle("active", state.panelTab === "tools");
+  $("#chat-pane").classList.toggle("hidden", state.panelTab !== "chat");
+  $("#tools-pane").classList.toggle("hidden", state.panelTab !== "tools");
+  save();
+}
+function openChat() {
+  if (!state.settings.panelOpen) window.__togglePanel?.(true);
+  setPanelTab("chat");
+  setTimeout(() => $("#chat-input").focus(), 60);
+}
+
+/* ---------- ハヤトチャット ---------- */
+function renderChat() {
+  const wrap = $("#chat-messages");
+  wrap.innerHTML = "";
+  if (!state.chat.length) {
+    const el = document.createElement("div");
+    el.className = "chat-msg assistant";
+    el.innerHTML = `<div class="chat-who">ハヤト</div><div class="chat-text">承知した。ここから検索・要約・計算・ブックマーク・テーマ変更まで指示できる。「ヘルプ」と送れば一覧を出す。</div>`;
+    wrap.appendChild(el);
+  }
+  state.chat.forEach((m) => {
+    const el = document.createElement("div");
+    el.className = "chat-msg " + (m.role === "user" ? "user" : "assistant");
+    el.innerHTML = `<div class="chat-who">${m.role === "user" ? "太田" : "ハヤト"}</div><div class="chat-text">${esc(m.text)}</div>`;
+    wrap.appendChild(el);
+  });
+  wrap.scrollTop = wrap.scrollHeight;
+}
+function pushChat(role, text) {
+  state.chat.push({ role, text: String(text), ts: Date.now() });
+  state.chat = state.chat.slice(-100);
+  save(); renderChat();
+}
+const CHAT_HELP = [
+  "できること（ローカルコマンド）:",
+  "・「〜を検索して」→ この中で検索",
+  "・URLやサイト名 → そのページを開く",
+  "・「このページを要約して」→ 本文取得＋要約",
+  "・「リーダーで読む」→ 現在のページを本文表示",
+  "・「12*8+4」や「3x+5=20」→ 計算・方程式",
+  "・「ブックマークして」→ 現在のページを保存",
+  "・「新しいタブ」「分割して」「コマンド」",
+  "・「ダークにして」「ライトにして」「テーマをサクラに」",
+  "・「翻訳して: 〜」→ 翻訳メモを開く",
+  "APIキーを設定すると、自由な質問にもAIで答える。",
+].join("\n");
+async function callAiChat(messages) {
+  const s = state.settings;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
+  try {
+    const res = await fetch(s.apiEndpoint.replace(/\/$/, "") + "/chat/completions", {
+      method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + s.apiKey },
+      body: JSON.stringify({ model: s.apiModel || "gpt-4o-mini", messages }),
+    });
+    if (!res.ok) throw new Error(`APIエラー (${res.status})`);
+    const data = await res.json();
+    const text = data.choices?.[0]?.message?.content;
+    if (!text) throw new Error("応答の形式が想定と違います");
+    return text;
+  } finally { clearTimeout(timer); }
+}
+async function handleChat(text) {
+  const q = text.trim();
+  if (!q) return;
+  pushChat("user", q);
+  const reply = (t) => pushChat("assistant", t);
+  const tab = activeTab();
+  try {
+    if (/^(ヘルプ|help|できること|使い方)$/i.test(q)) return reply(CHAT_HELP);
+    let m;
+    if ((m = q.match(/^(.+?)(を|について)?(検索して|調べて|ググって)$/))) {
+      openSearch(m[1].trim()); return reply(`「${m[1].trim()}」を検索した。結果は左の画面だ。`);
+    }
+    if (/^(このページを)?(要約して|要約)$/.test(q)) {
+      reply("本文を取得して要約する。少し待て。");
+      const entry = await summarizeCurrentPage();
+      if (entry) { setPanelTab("chat"); return reply("要約をツール側に出した。\n" + $("#assist-result").textContent); }
+      setPanelTab("chat"); return reply("本文を取得できなかった。外部で開いてコピーしてくれれば要約する。");
+    }
+    if (/リーダー/.test(q) && /(読|開|表示|して)/.test(q)) { toggleReader(true); return reply("リーダーモードで本文を表示した。"); }
+    if (/ブックマーク/.test(q)) {
+      if (tab && !tab.url.startsWith("about:")) { addBookmark(titleOf(tab.url), tab.url); return reply("ブックマークに追加した ★"); }
+      return reply("ブックマークできるページを開いてから指示してくれ。");
+    }
+    if (/新しいタブ|新規タブ/.test(q)) { newTab("about:home"); return reply("新しいタブを開いた。"); }
+    if (/分割/.test(q)) { toggleSplit(true); return reply("分割表示にした。右側にもう1ページ開ける。"); }
+    if (/コマンド|パレット/.test(q)) { openPalette(); return reply("コマンドパレットを開いた（Ctrl+Kでも開く）。"); }
+    if (/ダーク|暗く/.test(q)) { state.settings.themeMode = "dark"; save(); applySettings(); syncSettingsUI(); return reply("ダークモードにした。"); }
+    if (/ライト|明るく/.test(q)) { state.settings.themeMode = "light"; save(); applySettings(); syncSettingsUI(); return reply("ライトモードにした。"); }
+    if ((m = q.match(/テーマを(.+?)(に|へ)/))) {
+      const preset = THEME_PRESETS.find((p) => m[1].includes(p.name));
+      if (preset) {
+        Object.assign(state.settings, { themeMode: preset.mode, accent: preset.accent, bg: preset.bg });
+        save(); applySettings(); syncSettingsUI();
+        return reply(`テーマ「${preset.name}」に変更した。`);
+      }
+      return reply("テーマ名が分からなかった。使えるのは: " + THEME_PRESETS.map((p) => p.name).join("、"));
+    }
+    if ((m = q.match(/^翻訳(して)?[:：\s]*(.+)$/s))) {
+      setPanelTab("tools");
+      $("#assist-input").value = m[2].trim();
+      toolTranslate();
+      return reply("翻訳メモをツール側に用意した。DeepL／Google翻訳へ渡せる。");
+    }
+    if (/^(ホーム|トップ)(に|へ)?(戻|行)/.test(q)) { goHome(); return reply("ホームに戻った。"); }
+    if (/戻って|前のページ/.test(q)) { goBack(); return reply("前のページに戻った。"); }
+    /* 計算・方程式 */
+    if (/^[0-9０-９+\-*/().\s×÷＝=xX^%π√a-zA-Z]+$/.test(q) && /\d/.test(q) && /[+\-*/×÷=＝^%]/.test(q)) {
+      const src = q.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+      if (src.includes("=") || src.includes("＝")) {
+        const r = solveEquation(src, false);
+        if (r) return reply(r);
+      }
+      return reply(`${src} = ${fmtNum(evalExpression(src))}`);
+    }
+    /* URL・サイト名 */
+    if (!q.includes(" ") && (/^https?:\/\//i.test(q) || /^[^\s]+\.[a-z]{2,}([/?#].*)?$/i.test(q))) {
+      handleInput(q); return reply("開いた。表示できないサイトは「リーダーで読む」と指示してくれ。");
+    }
+    if ((m = q.match(/^(.+?)(を開いて|を見せて)$/))) {
+      handleInput(m[1].trim()); return reply(`「${m[1].trim()}」を開いた。`);
+    }
+    /* AI接続時は本当に答える */
+    if (state.settings.apiKey) {
+      reply("考えている…");
+      const history = state.chat.slice(-12).map((c) => ({ role: c.role === "user" ? "user" : "assistant", content: c.text }));
+      let context = "";
+      if (tab && !tab.url.startsWith("about:") && readerCache.has(tab.url)) {
+        context = `\n\n[現在のページ本文（抜粋）]\n${readerCache.get(tab.url).text.slice(0, 6000)}`;
+      }
+      const answer = await callAiChat([
+        { role: "system", content: "あなたはハヤト。簡潔で冷静、任務・報告中心の口調で日本語で答える。" + context },
+        ...history,
+      ]);
+      state.chat = state.chat.filter((c) => c.text !== "考えている…");
+      return reply(answer);
+    }
+    return reply("その指示はローカルでは処理できない。\n・検索なら「〜を検索して」\n・計算なら式をそのまま\n・一覧は「ヘルプ」\n自由な質問に答えるには、改良モードでAPIキーを設定してくれ。");
+  } catch (e) {
+    return reply("処理に失敗した：" + (e.message || e));
+  }
+}
+
+/* ---------- コマンドパレット ---------- */
+const PALETTE_ACTIONS = [
+  { label: "新しいタブ", hint: "Ctrl+T", fn: () => newTab("about:home") },
+  { label: "ホームへ", hint: "", fn: () => goHome() },
+  { label: "検索する", hint: "入力した語で検索", fn: (q) => openSearch(q) },
+  { label: "リーダーモード切替", hint: "本文だけ読む", fn: () => toggleReader() },
+  { label: "このページを要約", hint: "本文取得＋要約", fn: () => summarizeCurrentPage() },
+  { label: "ハヤトとチャット", hint: "サイドパネル", fn: () => openChat() },
+  { label: "アシストツールを開く", hint: "", fn: () => { if (!state.settings.panelOpen) window.__togglePanel?.(true); setPanelTab("tools"); } },
+  { label: "ブックマーク一覧", hint: "", fn: () => openDrawer("bookmarks") },
+  { label: "履歴", hint: "", fn: () => openDrawer("history") },
+  { label: "現在のページをブックマーク", hint: "Ctrl+D", fn: () => { const t = activeTab(); if (t) addBookmark(titleOf(t.url), t.url); } },
+  { label: "分割表示切替", hint: "", fn: () => toggleSplit() },
+  { label: "改良モード（設定）", hint: "", fn: () => { syncSettingsUI(); $("#settings-overlay").classList.remove("hidden"); } },
+  { label: "テーマ切替（ダーク/ライト）", hint: "", fn: () => { state.settings.themeMode = state.settings.themeMode === "dark" ? "light" : "dark"; save(); applySettings(); syncSettingsUI(); } },
+  { label: "ショートカット追加", hint: "", fn: () => $("#shortcut-add").click() },
+  { label: "コード実験場", hint: "", fn: () => newTab("about:playground") },
+  { label: "外部で開く", hint: "", fn: () => openExternal(activeTab()?.url) },
+  { label: "ヘルプ", hint: "", fn: () => $("#help-overlay").classList.remove("hidden") },
+];
+let paletteIndex = 0, paletteItems = [];
+function fuzzyMatch(query, text) {
+  const q = query.toLowerCase(), t = text.toLowerCase();
+  if (!q) return true;
+  if (t.includes(q)) return true;
+  let i = 0;
+  for (const ch of t) if (ch === q[i]) i++;
+  return i >= q.length;
+}
+function renderPalette() {
+  const q = $("#palette-input").value.trim();
+  paletteItems = PALETTE_ACTIONS.filter((a) => fuzzyMatch(q, a.label + " " + a.hint));
+  if (q) paletteItems = [...paletteItems, { label: `「${q}」を検索／開く`, hint: "Enter", fn: () => handleInput(q) }];
+  paletteIndex = Math.min(paletteIndex, Math.max(paletteItems.length - 1, 0));
+  const list = $("#palette-list");
+  list.innerHTML = paletteItems.length ? "" : `<div class="palette-empty">該当なし。Enterで検索できます。</div>`;
+  paletteItems.forEach((item, i) => {
+    const el = document.createElement("button");
+    el.className = "palette-item" + (i === paletteIndex ? " selected" : "");
+    el.setAttribute("role", "option");
+    el.innerHTML = `<span>${esc(item.label)}</span><span class="palette-hint">${esc(item.hint || "")}</span>`;
+    el.addEventListener("click", () => runPaletteItem(item));
+    el.addEventListener("mousemove", () => { paletteIndex = i; renderPaletteSelection(); });
+    list.appendChild(el);
+  });
+}
+function renderPaletteSelection() {
+  $$("#palette-list .palette-item").forEach((el, i) => el.classList.toggle("selected", i === paletteIndex));
+}
+function runPaletteItem(item) {
+  const q = $("#palette-input").value.trim();
+  closePalette();
+  item.fn(q);
+}
+function openPalette() {
+  $("#palette-overlay").classList.remove("hidden");
+  $("#palette-input").value = "";
+  paletteIndex = 0;
+  renderPalette();
+  setTimeout(() => $("#palette-input").focus(), 30);
+}
+function closePalette() { $("#palette-overlay").classList.add("hidden"); }
+
+/* ---------- 分割表示 ---------- */
+let splitUrl = "";
+function toggleSplit(force) {
+  const pane = $("#split-pane");
+  const on = force !== undefined ? force : pane.classList.contains("hidden");
+  pane.classList.toggle("hidden", !on);
+  $("#content").classList.toggle("split", on);
+  if (on && !splitUrl) {
+    const t = activeTab();
+    loadSplit(t && !t.url.startsWith("about:") ? t.url : "https://ja.wikipedia.org/");
+  }
+  if (on) setTimeout(() => $("#split-bar").focus(), 40);
+}
+function loadSplit(input) {
+  const url = normalizeInput(input);
+  if (!url) return;
+  splitUrl = url;
+  $("#split-bar").value = url;
+  const blocked = likelyBlocked(url);
+  $("#split-blocked").classList.toggle("hidden", !blocked);
+  $("#split-frame").classList.toggle("hidden", blocked);
+  $("#split-article").classList.add("hidden");
+  if (!blocked) $("#split-frame").src = embedUrl(url);
+}
+async function splitReader() {
+  if (!splitUrl) return;
+  const art = $("#split-article");
+  art.classList.remove("hidden");
+  $("#split-frame").classList.add("hidden");
+  $("#split-blocked").classList.add("hidden");
+  art.innerHTML = `<p class="reader-loading">📖 本文を取得しています…</p>`;
+  try {
+    const entry = await fetchReader(splitUrl);
+    art.innerHTML = `<h1>${esc(entry.title)}</h1>` + entry.html;
+    $$("a[data-reader-link]", art).forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); loadSplit(a.dataset.readerLink); }));
+  } catch (e) {
+    art.innerHTML = `<p>本文を取得できませんでした（${esc(e.message)}）。外部で開いてください。</p>`;
+  }
+}
+
+/* ---------- アドレス候補 ---------- */
+let suggestItems = [], suggestIndex = -1, suggestTimer = null;
+function hideSuggestions() { $("#address-suggest").classList.add("hidden"); suggestIndex = -1; }
+function renderSuggestions() {
+  const box = $("#address-suggest");
+  if (!suggestItems.length) { hideSuggestions(); return; }
+  box.innerHTML = "";
+  suggestItems.forEach((item, i) => {
+    const el = document.createElement("button");
+    el.className = "suggest-item" + (i === suggestIndex ? " selected" : "");
+    el.setAttribute("role", "option");
+    el.innerHTML = `<span class="suggest-icon">${esc(item.icon)}</span><span class="suggest-main">${esc(item.label)}</span><span class="suggest-sub">${esc(item.sub || "")}</span>`;
+    el.addEventListener("mousedown", (e) => { e.preventDefault(); pickSuggestion(item); });
+    box.appendChild(el);
+  });
+  box.classList.remove("hidden");
+}
+function pickSuggestion(item) {
+  hideSuggestions();
+  if (item.url) navigate(activeTab(), item.url);
+  else openSearch(item.query);
+  $("#address-bar").blur();
+}
+async function updateSuggestions() {
+  const q = $("#address-bar").value.trim();
+  if (!q) { suggestItems = []; hideSuggestions(); return; }
+  const ql = q.toLowerCase();
+  const local = [];
+  const seen = new Set();
+  const pushLocal = (icon, label, url, sub) => {
+    if (seen.has(url) || local.length >= 5) return;
+    seen.add(url); local.push({ icon, label, url, sub });
+  };
+  state.bookmarks.forEach((b) => { if ((b.title + b.url).toLowerCase().includes(ql)) pushLocal("★", b.title, b.url, hostnameOf(b.url)); });
+  state.shortcuts.forEach((sc) => { if ((sc.name + sc.url).toLowerCase().includes(ql)) pushLocal("⚡", sc.name, normalizeInput(sc.url), hostnameOf(sc.url)); });
+  state.history.forEach((h) => { if ((h.title + h.url).toLowerCase().includes(ql)) pushLocal("🕘", h.title, h.url, hostnameOf(h.url)); });
+  suggestItems = [{ icon: "🔍", label: `「${q}」を検索`, query: q, sub: searchEngine().name }, ...local];
+  suggestIndex = -1;
+  renderSuggestions();
+  /* Wikipedia候補（CORS可・失敗時は静かに無視） */
+  try {
+    const res = await fetch("https://ja.wikipedia.org/w/api.php?action=opensearch&limit=4&namespace=0&format=json&origin=*&search=" + encodeURIComponent(q));
+    if (!res.ok) return;
+    const data = await res.json();
+    if ($("#address-bar").value.trim() !== q) return; // 古い結果は捨てる
+    const titles = data[1] || [], urls = data[3] || [];
+    const wiki = titles.map((t, i) => ({ icon: "W", label: t, url: urls[i], sub: "Wikipedia" })).filter((x) => x.url && !seen.has(x.url));
+    suggestItems = [...suggestItems, ...wiki].slice(0, 9);
+    renderSuggestions();
+  } catch { /* 候補は補助機能。失敗しても検索自体は使える */ }
+}
+
+/* ---------- v2イベント配線 ---------- */
+let deferredInstall = null;
+function bindV2() {
+  $("#panel-tab-chat").addEventListener("click", () => setPanelTab("chat"));
+  $("#panel-tab-tools").addEventListener("click", () => setPanelTab("tools"));
+  $("#chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = $("#chat-input").value;
+    $("#chat-input").value = "";
+    handleChat(v);
+  });
+  $("#chat-clear").addEventListener("click", () => { state.chat = []; save(); renderChat(); toast("チャット履歴を消しました"); });
+
+  $$(".qa-btn[data-qa]").forEach((b) => b.addEventListener("click", () => {
+    const qa = b.dataset.qa;
+    if (qa === "search") $("#home-search").focus();
+    else if (qa === "chat") openChat();
+    else if (qa === "reader") {
+      const recent = state.history.find((h) => !h.url.startsWith("about:"));
+      if (recent) { navigate(activeTab(), recent.url); setTimeout(() => toggleReader(true), 30); }
+      else toast("まずページを開いてからリーダーを使ってください");
+    }
+    else if (qa === "palette") openPalette();
+    else if (qa === "split") toggleSplit(true);
+    else if (qa === "settings") { syncSettingsUI(); $("#settings-overlay").classList.remove("hidden"); }
+  }));
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstall = e;
+    $("#install-btn").classList.remove("hidden");
+  });
+  $("#install-btn").addEventListener("click", async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    await deferredInstall.userChoice.catch(() => {});
+    deferredInstall = null;
+    $("#install-btn").classList.add("hidden");
+  });
+
+  /* コマンドパレット */
+  $("#palette-input").addEventListener("input", () => { paletteIndex = 0; renderPalette(); });
+  $("#palette-input").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); paletteIndex = Math.min(paletteIndex + 1, paletteItems.length - 1); renderPaletteSelection(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); paletteIndex = Math.max(paletteIndex - 1, 0); renderPaletteSelection(); }
+    else if (e.key === "Enter") { e.preventDefault(); const item = paletteItems[paletteIndex]; if (item) runPaletteItem(item); }
+  });
+  $("#palette-overlay").addEventListener("click", (e) => { if (e.target === e.currentTarget) closePalette(); });
+
+  /* 分割 */
+  $("#split-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = $("#split-bar").value;
+    if (isSearchQuery(v) && !searchEngine().embeddable) { openSearch(v); return; }
+    loadSplit(v);
+  });
+  $("#split-close").addEventListener("click", () => toggleSplit(false));
+  $("#split-reader").addEventListener("click", splitReader);
+  $("#split-blocked-reader").addEventListener("click", splitReader);
+  $("#split-external").addEventListener("click", () => openExternal(splitUrl));
+  $("#split-blocked-external").addEventListener("click", () => openExternal(splitUrl));
+
+  /* アドレス候補 */
+  const bar = $("#address-bar");
+  bar.addEventListener("input", () => { clearTimeout(suggestTimer); suggestTimer = setTimeout(updateSuggestions, 160); });
+  bar.addEventListener("focus", () => { if (bar.value.trim()) updateSuggestions(); });
+  bar.addEventListener("blur", () => setTimeout(hideSuggestions, 150));
+  bar.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault(); hideSuggestions(); handleInput(bar.value, { external: true }); return;
+    }
+    if (e.key === "ArrowDown" && suggestItems.length) {
+      e.preventDefault(); suggestIndex = Math.min(suggestIndex + 1, suggestItems.length - 1); renderSuggestions();
+    } else if (e.key === "ArrowUp" && suggestItems.length) {
+      e.preventDefault(); suggestIndex = Math.max(suggestIndex - 1, -1); renderSuggestions();
+    } else if (e.key === "Enter" && suggestIndex >= 0 && suggestItems[suggestIndex]) {
+      e.preventDefault(); pickSuggestion(suggestItems[suggestIndex]);
+    }
+  });
+  const homeSearch = $("#home-search");
+  homeSearch.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); handleInput(homeSearch.value, { external: true }); }
+  });
+}
+
+
 let initialized = false;
 function init() {
   if (initialized) return;
@@ -1151,6 +1738,9 @@ function init() {
   fillUnitSelects();
   bindSettings();
   bindEvents();
+  bindV2();
+  renderChat();
+  setPanelTab(state.panelTab || "chat");
   renderBookmarkBar();
   renderCustomActions();
   if (!state.settings.restoreTabs || !state.tabs.length) {

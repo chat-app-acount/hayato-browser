@@ -1,1 +1,19 @@
-{"background_color":"#0f172a","description":"自分でカスタマイズ・改良できるブラウザ風アプリ。Monica風サイドパネル付き。","display":"standalone","icons":[{"purpose":"any","sizes":"any","src":"icon.svg","type":"image/svg+xml"}],"lang":"ja","name":"Hayato Browser","scope":"./","short_name":"Hayato","start_url":"./index.html","theme_color":"#0f172a"}
+{
+  "background_color": "#0f172a",
+  "description": "検索・リーダーモード・ハヤトチャット内蔵。自分でカスタマイズ・改良できるブラウザ風アプリ。",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "any",
+      "src": "icon.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "lang": "ja",
+  "name": "Hayato Browser v2.0",
+  "scope": "./",
+  "short_name": "Hayato",
+  "start_url": "./index.html",
+  "theme_color": "#0f172a"
+}

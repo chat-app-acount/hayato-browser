@@ -1,7 +1,7 @@
 /* Hayato Browser Service Worker
    アプリ本体（同一オリジン）だけをキャッシュする。
    外部サイト（iframe先など）は一切キャッシュしない。 */
-const CACHE = "hayato-browser-v1";
+const CACHE = "hayato-browser-v2";
 const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (e) => {

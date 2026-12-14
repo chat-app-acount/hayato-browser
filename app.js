@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.2.1 軽量版 */
+/* Hayato Browser v2.2.2 軽量版 */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -7,13 +7,13 @@ const STORE_KEY="hayato-browser-v1";
 const DEFAULT_PROXY="https://hayato-browser.yui-rugby-1128.workers.dev";
 const ENGINES={
  bing:{name:"Bing",url:"https://www.bing.com/search?q=",embed:true},
- google:{name:"Google",url:"https://www.google.com/search?igu=1&q=",embed:true},
+ google:{name:"Google（Chrome）",url:"https://www.google.com/search?igu=1&q=",embed:true},
  duckduckgo:{name:"DuckDuckGo",url:"https://duckduckgo.com/?q=",embed:false},
  yahoo:{name:"Yahoo! JAPAN",url:"https://search.yahoo.co.jp/search?p=",embed:false}};
 const BLOCKERS=["google.com","google.co.jp","github.com","facebook.com","instagram.com","twitter.com","x.com","chatgpt.com","claude.ai","gemini.google.com","amazon.co.jp","amazon.com","netflix.com","line.me","notion.so","docs.google.com","drive.google.com","mail.google.com","accounts.google.com","apple.com","microsoft.com","live.com","yahoo.co.jp","search.yahoo.co.jp","rakuten.co.jp","duckduckgo.com","youtube.com","monica.im","deepl.com","translate.google.com","weathernews.jp"];
 const SHORTCUTS=[["YouTube","https://www.youtube.com/","#e62117"],["Wikipedia","https://ja.wikipedia.org/","#5b6b85"],["GitHub","https://github.com/","#24292f"],["ChatGPT","https://chatgpt.com/","#10a37f"],["Claude","https://claude.ai/","#d97757"],["Monica","https://monica.im/","#6c5ce7"],["天気","https://weathernews.jp/","#0284c7"],["地図","https://www.openstreetmap.org/","#7bc47f"]];
 function defaults(){return{
- settings:{themeMode:"dark",searchEngine:"bing",panelSide:"right",panelOpen:innerWidth>900,
+ settings:{themeMode:"dark",searchEngine:"google",panelSide:"right",panelOpen:innerWidth>900,
   proxyEnabled:true,proxyUrl:"",apiKey:"",apiEndpoint:"https://api.openai.com/v1",apiModel:"gpt-4o-mini"},
  tabs:[],activeTabId:null,panelTab:"chat",chat:[],
  bookmarks:SHORTCUTS.slice(0,3).map(([title,url])=>({id:uid(),title,url})),
@@ -23,7 +23,7 @@ function load(){
  try{const raw=localStorage.getItem(STORE_KEY);if(!raw)return defaults();
   const p=JSON.parse(raw),b=defaults();
   const st={...b,...p,settings:{...b.settings,...(p.settings||{})}};
-  if(!st.settings.v2SearchMigrated){if(st.settings.searchEngine==="google")st.settings.searchEngine="bing";st.settings.v2SearchMigrated=true;}
+  if(!st.settings.v3SearchMigrated){st.settings.searchEngine="google";st.settings.v3SearchMigrated=true;st.settings.v2SearchMigrated=true;}
   st.tabs=(st.tabs||[]).filter(t=>t&&t.url&&!String(t.url).startsWith("about:playground"));
   st.chat=(st.chat||[]).slice(-60);st.history=(st.history||[]).slice(0,200);
   if(!st.shortcuts?.length)st.shortcuts=b.shortcuts;
@@ -38,7 +38,7 @@ async function copyText(text,msg="コピーしました"){
  try{await navigator.clipboard.writeText(text);toast(msg);}
  catch{const ta=document.createElement("textarea");ta.value=text;document.body.appendChild(ta);ta.select();
   try{document.execCommand("copy");toast(msg);}catch{toast("コピーできませんでした");}ta.remove();}}
-const engine=()=>ENGINES[state.settings.searchEngine]||ENGINES.bing;
+const engine=()=>ENGINES[state.settings.searchEngine]||ENGINES.google;
 const searchUrl=q=>engine().url+encodeURIComponent(q);
 function isSearch(q){q=String(q||"").trim();if(!q||/^(https?|about|data):/i.test(q))return false;
  if(/^localhost(:\d+)?(\/|$)/i.test(q))return false;

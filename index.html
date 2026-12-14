@@ -2,8 +2,8 @@
 <html lang="ja"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Hayato Browser v2.2.1</title>
-<meta name="description" content="軽量ブラウザ風アプリ v2.2.1。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
+<title>Hayato Browser v2.2.2</title>
+<meta name="description" content="軽量ブラウザ風アプリ v2.2.2。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
 <meta name="theme-color" content="#10141c">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
@@ -12,7 +12,7 @@
 <div id="app">
  <div id="tabbar"><div id="tabs" role="tablist" aria-label="タブ"></div>
   <button id="new-tab-btn" class="ib" title="新しいタブ (Ctrl+T)">＋</button><span class="sp"></span>
-  <span class="badge">v2.2.1</span>
+  <span class="badge">v2.2.2</span>
   <button id="palette-btn" class="ib" title="コマンド (Ctrl+K)">⌘</button>
   <button id="help-btn" class="ib" title="ヘルプ">？</button></div>
  <div id="toolbar">
@@ -48,7 +48,7 @@
     </div>
     <h2>ショートカット</h2><div id="shortcut-grid"></div>
     <h2>最近の履歴</h2><ul id="home-history" class="links"></ul>
-    <p class="foot">Hayato Browser v2.2.1 軽量版 — 検索もサイトもこの中で。</p>
+    <p class="foot">Hayato Browser v2.2.2 軽量版 — 検索もサイトもこの中で。</p>
    </div></div>
    <div id="web-view" class="view hidden">
     <div id="proxy-bar" class="hidden"><span>🛰 プロキシ表示中</span>
@@ -142,15 +142,15 @@
 </div>
 
 <div id="settings-overlay" class="overlay hidden" role="dialog" aria-label="設定">
- <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.2.1</span>
+ <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.2.2</span>
   <button id="settings-close" class="ib">✕</button></div>
  <div class="mbody">
   <label class="field">表示<select id="set-theme">
    <option value="dark">ダーク</option><option value="light">ライト</option>
    <option value="auto">自動</option></select></label>
   <label class="field">検索エンジン<select id="set-search-engine">
-   <option value="bing">Bing（この中で検索・推奨）</option>
-   <option value="google">Google（この中で検索）</option>
+   <option value="google">Google / Chrome（この中で検索・推奨）</option>
+   <option value="bing">Bing（この中で検索）</option>
    <option value="duckduckgo">DuckDuckGo（外部）</option>
    <option value="yahoo">Yahoo! JAPAN（外部）</option></select></label>
   <label class="field">ハヤトの位置<select id="set-panel-side">

@@ -74,7 +74,7 @@ export function toProxyUrl(absoluteUrl, base) {
 const SKIP_SCHEMES = /^(javascript:|mailto:|tel:|data:|blob:|about:|#)/i;
 
 export function rewriteUrlValue(value, pageUrl, base) {
-  const v = String(value || "").trim();
+  const v = decodeEntities(String(value || "")).trim();
   if (!v || SKIP_SCHEMES.test(v)) return value;
   try {
     const abs = new URL(v, pageUrl).href;
@@ -104,16 +104,36 @@ export function rewriteSrcset(value, pageUrl, base) {
 export function injectionScript(base) {
   return `<script>(function(){
 var BASE=${JSON.stringify(base)};
-try{var cur=new URL(location.href).searchParams.get("url");if(cur&&window.parent!==window)window.parent.postMessage({hayatoNav:cur,title:document.title},"*");}catch(e){}
-function px(u){try{var a=new URL(u,location.href);if(!/^https?:$/.test(a.protocol))return u;if(a.origin===location.origin&&a.searchParams.get("url"))return a.href;var inner=a.searchParams.get("url");if(inner&&/\.workers\.dev$/i.test(a.hostname))return BASE+"?url="+encodeURIComponent(inner);return BASE+"?url="+encodeURIComponent(a.href);}catch(e){return u;}}
+var CUR="";try{CUR=new URL(location.href).searchParams.get("url")||"";}catch(e){}
+try{if(CUR&&window.parent!==window)window.parent.postMessage({hayatoNav:CUR,title:document.title},"*");}catch(e){}
+function dest(u){try{var a=new URL(u,CUR||location.href);
+  if(a.origin===location.origin&&a.searchParams.get("url"))return a.searchParams.get("url");
+  var inner=a.searchParams.get("url");
+  if(inner&&/\.workers\.dev$/i.test(a.hostname))return inner;
+  return a.href;}catch(e){return u;}}
+function px(u){try{var d=dest(u);if(!/^https?:$/i.test(new URL(d).protocol))return u;
+  return BASE+"?url="+encodeURIComponent(d);}catch(e){return u;}}
+function go(u,newTab){var d=dest(u);
+  if(window.parent!==window&&/^https?:/i.test(d)){
+    window.parent.postMessage({hayatoNavigate:d,newTab:!!newTab},"*");return;}
+  if(newTab){window.open(px(u),"_blank");return;}
+  location.href=px(u);}
 document.addEventListener("click",function(e){
   var a=e.target.closest&&e.target.closest("a[href]");
   if(!a)return;
   var href=a.getAttribute("href");
   if(!href||/^(javascript:|mailto:|tel:|#)/i.test(href))return;
-  if(a.target&&a.target!=="_self"&&a.target!=="")return;
-  e.preventDefault();
-  location.href=px(href);
+  var d=dest(href);if(!/^https?:/i.test(d))return;
+  e.preventDefault();e.stopPropagation();
+  var newTab=(a.target&&a.target!=="_self"&&a.target!=="")||e.ctrlKey||e.metaKey||e.shiftKey||e.button===1;
+  go(href,newTab);
+},true);
+document.addEventListener("auxclick",function(e){
+  if(e.button!==1)return;
+  var a=e.target.closest&&e.target.closest("a[href]");
+  if(!a)return;var href=a.getAttribute("href");
+  if(!href||/^(javascript:|mailto:|tel:|#)/i.test(href))return;
+  e.preventDefault();go(href,true);
 },true);
 document.addEventListener("submit",function(e){
   var f=e.target;
@@ -121,16 +141,15 @@ document.addEventListener("submit",function(e){
   var method=(f.method||"get").toLowerCase();
   if(method==="get"){
     e.preventDefault();
-    var u=new URL(f.action,location.href);
+    var u=new URL(dest(f.action),CUR||location.href);
     var fd=new FormData(f);
     fd.forEach(function(v,k){u.searchParams.set(k,v);});
-    location.href=px(u.href);
+    go(u.href,false);
   }else{
     f.action=px(f.action);
   }
 },true);
-var origOpen=window.open;
-window.open=function(u){if(u){location.href=px(u);return window;}return origOpen.apply(window,arguments);};
+window.open=function(u){if(u){go(u,true);return window;}return null;};
 try{
   var origAssign=location.assign.bind(location);
   location.assign=function(u){origAssign(px(u));};
@@ -160,11 +179,19 @@ export function rewriteHtml(html, pageUrl, base) {
       return `${attr}="${String(next).replace(/"/g, "&quot;")}"`;
     }
   );
+  // style属性内の url()
+  out = out.replace(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (m, _q, dq, sq) => {
+    const css = dq !== undefined ? dq : sq;
+    return `style="${rewriteCss(decodeEntities(css), pageUrl, base).replace(/"/g, "&quot;")}"`;
+  });
   // srcset 属性
   out = out.replace(
     /\bsrcset\s*=\s*("([^"]*)"|'([^']*)')/gi,
     (m, _q, dq, sq) => `srcset="${rewriteSrcset(dq !== undefined ? dq : sq, pageUrl, base).replace(/"/g, "&quot;")}"`
   );
+  // <style>要素内の @import / url()
+  out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (m, open, css, close) => open + rewriteCss(css, pageUrl, base) + close);
   // meta refresh
   out = out.replace(
     /(<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["'][^"']*?url=)([^"'\s;]+)/gi,
@@ -183,7 +210,10 @@ export function rewriteHtml(html, pageUrl, base) {
 }
 
 export function rewriteCss(css, pageUrl, base) {
-  return String(css).replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q, u) => {
+  return String(css)
+    .replace(/@import\s+(['"])([^'"]+)\1/gi, (m, q, u) =>
+      SKIP_SCHEMES.test(u.trim()) ? m : `@import "${rewriteUrlValue(u.trim(), pageUrl, base)}"`)
+    .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q, u) => {
     if (SKIP_SCHEMES.test(u.trim())) return m;
     return `url("${rewriteUrlValue(u.trim(), pageUrl, base)}")`;
   });
@@ -395,7 +425,23 @@ export async function fetchSearchResults(q, fetchFn) {
   }
   return best;
 }
+export function rankResults(query, results) {
+  const list = [...(results || [])];
+  if (/天気|てんき|気温|降水|台風/.test(String(query || ""))) {
+    const boost = (r) => {
+      let h = ""; try { h = new URL(r.url).hostname; } catch {}
+      if (/(^|\.)jma\.go\.jp$/.test(h)) return 0;
+      if (/(^|\.)tenki\.jp$/.test(h)) return 1;
+      if (/(^|\.)weathernews\.jp$/.test(h)) return 2;
+      if (/weather|tenki|kisho|気象|天気/i.test(h + r.title)) return 3;
+      return 4;
+    };
+    list.sort((a, b) => boost(a) - boost(b));
+  }
+  return list;
+}
 export function renderSearchPage(query, results, origin, sourceName) {
+  results = rankResults(query, results);
   const q = String(query || ""), eq = escapeHtml(q);
   const googleUrl = "https://www.google.com/search?igu=1&q=" + encodeURIComponent(q);
   const items = (results || []).map((r) => {
@@ -408,7 +454,13 @@ export function renderSearchPage(query, results, origin, sourceName) {
       `<div class="u">${disp}</div>` +
       (r.snippet ? `<p class="s">${escapeHtml(r.snippet)}</p>` : "") + `</div>`;
   }).join("\n");
-  const body = results && results.length ? items :
+  const weatherCard = /天気|てんき|気温|降水|台風/.test(q)
+    ? `<div class="wx"><b>🌦 天気</b><span>最新の天気はこちら</span>` +
+      `<a href="${escapeHtml(origin)}/?url=${encodeURIComponent("https://tenki.jp/")}">tenki.jp</a>` +
+      `<a href="${escapeHtml(origin)}/?url=${encodeURIComponent("https://weathernews.jp/")}">ウェザーニュース</a>` +
+      `<a href="${escapeHtml(origin)}/?url=${encodeURIComponent("https://www.jma.go.jp/bosai/forecast/")}">気象庁</a></div>`
+    : "";
+  const body = results && results.length ? weatherCard + items :
     `<div class="empty"><h2>検索結果を取得できませんでした</h2>` +
     `<p>検索先が一時的に応答していません。少し待って再検索するか、こちらから開いてください。</p>` +
     `<p><a class="btn" href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener">Googleで開く ↗</a> ` +
@@ -430,17 +482,25 @@ export function renderSearchPage(query, results, origin, sourceName) {
     `.t{display:block;font-size:20px;line-height:1.3;color:#1a0dab;text-decoration:none;margin:4px 0 2px}` +
     `.t:hover{text-decoration:underline}.u{font-size:12px;color:#006621;word-break:break-all}` +
     `.s{margin:3px 0 0;font-size:14px;line-height:1.55;color:#4d5156}` +
-    `.note{font-size:12px;color:#70757a;margin-top:36px}` +
+    `.note{font-size:11px;color:#9aa0a6;margin-top:36px}` +
+    `.wx{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0 4px;padding:14px 16px;border:1px solid #dadce0;border-radius:16px}` +
+    `.wx span{color:#70757a;font-size:13px}.wx a{color:#1a73e8;text-decoration:none;font-size:14px}` +
     `.btn{display:inline-block;padding:9px 18px;border:1px solid #dadce0;border-radius:20px;color:#1a73e8;text-decoration:none}` +
     `@media(prefers-color-scheme:dark){body{background:#202124;color:#e8eaed}header{border-color:#3c4043}` +
-    `input{border-color:#5f6368}.site,.s{color:#bdc1c6}.fav{background:#303134}.t{color:#8ab4f8}.u{color:#81c995}.btn{border-color:#5f6368;color:#8ab4f8}}` +
+    `input{border-color:#5f6368}.wx{border-color:#3c4043}.site,.s{color:#bdc1c6}.fav{background:#303134}.t{color:#8ab4f8}.u{color:#81c995}.btn{border-color:#5f6368;color:#8ab4f8}}` +
     `</style></head><body><header><form action="/search" method="get">` +
     `<input name="q" value="${eq}" autocomplete="off" aria-label="検索">` +
     `<button type="submit">検索</button></form></header><main>${body}` +
     (results && results.length
-      ? `<p class="note">結果を押すとHayato Browserの中で開きます。取得元: ${escapeHtml(sourceName || "")}</p>` : "") +
-    `</main><script>try{if(window.parent!==window)window.parent.postMessage(` +
-    `{hayatoNav:${JSON.stringify(googleUrl)},title:document.title},"*");}catch(e){}<\/script>` +
+      ? `<p class="note" title="検索結果の取得元: ${escapeHtml(sourceName || "")}">Hayato検索 — 結果を押すとこの中で開きます</p>` : "") +
+    `</main><script>(function(){try{if(window.parent!==window)window.parent.postMessage(` +
+    `{hayatoNav:${JSON.stringify(googleUrl)},title:document.title},"*");}catch(e){}` +
+    `document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");` +
+    `if(!a||a.classList.contains("ext")||a.classList.contains("btn"))return;` +
+    `var href=a.getAttribute("href");if(!href)return;var d=href;` +
+    `try{var u=new URL(href,location.href);d=u.searchParams.get("url")||href;}catch(_){}` +
+    `if(window.parent!==window&&/^https?:/i.test(d)){e.preventDefault();` +
+    `window.parent.postMessage({hayatoNavigate:d,newTab:!!((a.target&&a.target!=="_self")||e.ctrlKey||e.metaKey||e.shiftKey)},"*");}},true);})();<\/script>` +
     `</body></html>`;
 }
 async function handleSearch(reqUrl) {

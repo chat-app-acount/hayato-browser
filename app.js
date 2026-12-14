@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.2.2 軽量版 */
+/* Hayato Browser v2.3.0 軽量版 */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -110,7 +110,7 @@ function applySettings(){const s=state.settings;
 function togglePanel(force){state.settings.panelOpen=force!==undefined?force:!state.settings.panelOpen;save();applySettings();}
 /* タブ・表示 */
 const activeTab=()=>state.tabs.find(t=>t.id===state.activeTabId)||state.tabs[0];
-window.addEventListener("message",e=>{const d=e.data;if(!d||typeof d.hayatoNav!=="string")return;const t=activeTab();if(!t||t.viewMode!=="web")return;try{const u=new URL(d.hayatoNav);if(!/^https?:$/.test(u.protocol))return;if(t.url!==u.href){t.url=u.href;if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}$("#address-bar").value=u.href;save();renderTabs();updateStar();}}catch(_){}});
+window.addEventListener("message",e=>{const d=e.data;if(!d||typeof d.hayatoNav!=="string")return;const t=activeTab();if(!t||t.viewMode!=="web")return;try{const u=new URL(d.hayatoNav);if(!/^https?:$/.test(u.protocol))return;if(t.url!==u.href){t.url=u.href;if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}$("#address-bar").value=u.href;$("#page-frame").dataset.cur=frameSrcFor(t,u.href).src;save();renderTabs();updateStar();}}catch(_){}});
 function newTab(url="about:home",act=true){const t={id:uid(),url,history:[url],hIndex:0};
  state.tabs.push(t);if(act)state.activeTabId=t.id;save();renderTabs();if(act)showTab(t);return t;}
 function closeTab(id){const i=state.tabs.findIndex(t=>t.id===id);if(i<0)return;
@@ -137,11 +137,22 @@ function showTab(tab){if(!tab)return;const url=tab.url;
  if(home){renderHome();return;}
  if(reader){openReader(tab,url);return;}
  loadPage(tab,url);}
-function loadPage(tab,url){const frame=$("#page-frame"),blocked=likelyBlocked(url),useP=shouldProxy(tab,url);
+/* Google/Bing検索は結果リンクが中で開けないため、プロキシの検索ページで表示する */
+function searchQueryOf(url){try{const u=new URL(url),h=u.hostname.replace(/^www\./,"");
+ if(((h==="google.com"||h==="google.co.jp")||h==="bing.com")&&u.pathname.startsWith("/search"))
+  return u.searchParams.get("q")||"";}catch{}return null;}
+function frameSrcFor(tab,url){const blocked=likelyBlocked(url),q=searchQueryOf(url);
+ const useSearch=q!==null&&!!proxyBase()&&!tab.proxyOff;
+ const useP=useSearch||shouldProxy(tab,url);
+ const src=useSearch?proxyBase()+"/search?q="+encodeURIComponent(q)
+  :useP?proxyUrlFor(url):embedUrl(url);
+ return{src,blocked,useP,useSearch};}
+function loadPage(tab,url){const frame=$("#page-frame");
+ const{src,blocked,useP,useSearch}=frameSrcFor(tab,url);
  $("#blocked-card").classList.toggle("hidden",!(blocked&&!useP));
  frame.classList.toggle("hidden",blocked&&!useP);
  $("#proxy-bar").classList.toggle("hidden",!useP);
- const src=useP?proxyUrlFor(url):embedUrl(url);
+ $("#proxy-bar-label").textContent=useSearch?"🔎 検索結果 — サイトを押すとこの中で開きます":"🛰 プロキシ表示中";
  if(frame.dataset.cur!==src){frame.dataset.cur=src;frame.src=(blocked&&!useP)?"about:blank":src;}}
 function navigate(tab,url,push=true){if(!tab||!url)return;
  tab.viewMode="web";

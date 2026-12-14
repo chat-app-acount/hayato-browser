@@ -219,9 +219,245 @@ export function cleanResponseHeaders(srcHeaders) {
   return h;
 }
 
+/* ============================================================
+   検索ページ GET /search?q=<語句>
+   Google検索結果はiframe内だと結果リンクが中で開けないため、
+   Worker側で検索結果を取得し、Chrome風の結果ページを自前で描画する。
+   結果リンクは全て /?url=<行き先> 形式なので、押すとこの中で開く。
+   取得先は固定ホストのみ（SSRF対策）。失敗したら次の取得先へ。
+   ============================================================ */
+export function decodeEntities(s) {
+  const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+    middot: "·", hellip: "…", mdash: "—", ndash: "–", copy: "©", reg: "®", trade: "™" };
+  return String(s || "")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-zA-Z]+);/g, (m, n) => (n in named ? named[n] : m));
+}
+export function stripTags(s) {
+  return decodeEntities(String(s || "")
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/(p|div|li|h[1-6]|td|tr)>/gi, " ")
+    .replace(/<[^>]+>/g, ""))
+    .replace(/\s+/g, " ").trim();
+}
+export function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+/* 検索エンジンのリダイレクト包み（Bing ck/a・DDG uddg・Google /url）を解く */
+export function unwrapResultUrl(raw, base) {
+  try {
+    let u = new URL(decodeEntities(String(raw || "").trim()), base || "https://example.com/");
+    for (let i = 0; i < 3; i++) {
+      const h = u.hostname.replace(/^www\./, "");
+      const uddg = u.searchParams.get("uddg");
+      if (uddg && /duckduckgo\.com$/.test(h)) { u = new URL(uddg); continue; }
+      if (/bing\.com$/.test(h) && u.pathname.startsWith("/ck/")) {
+        let v = u.searchParams.get("u") || "";
+        if (v.startsWith("a1")) v = v.slice(2);
+        if (v) {
+          const b64 = v.replace(/-/g, "+").replace(/_/g, "/");
+          const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+          u = new URL(new TextDecoder().decode(bytes)); continue;
+        }
+      }
+      if (/google\./.test(h) && u.pathname === "/url" && u.searchParams.get("q")) {
+        u = new URL(u.searchParams.get("q")); continue;
+      }
+      break;
+    }
+    return u.href;
+  } catch { return ""; }
+}
+const SEARCH_HOSTS = /(^|\.)(bing\.com|duckduckgo\.com|google\.[a-z.]+|search\.yahoo\.co\.jp|searx\.be|opnxng\.com|search\.inetol\.net|priv\.au)$/i;
+export function cleanResults(list) {
+  const seen = new Set(), out = [];
+  for (const r of list || []) {
+    const title = stripTags(r.title).slice(0, 160);
+    const url = unwrapResultUrl(r.url, r.base);
+    const snippet = stripTags(r.snippet).slice(0, 300);
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    let host; try { host = new URL(url).hostname; } catch { continue; }
+    if (SEARCH_HOSTS.test(host) || isPrivateHost(host)) continue;
+    const key = url.replace(/\/$/, "").replace(/[?&](utm_[^=&]+|fbclid|gclid)=[^&]*/g, "");
+    if (seen.has(key)) continue;
+    seen.add(key); out.push({ title, url, snippet });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+const pick = (re, s) => { const m = String(s).match(re); return m ? m[1] : ""; };
+const unCdata = (s) => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+export function parseBingRss(xml) {
+  const out = [];
+  for (const m of String(xml).matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const it = m[1];
+    out.push({ title: unCdata(pick(/<title>([\s\S]*?)<\/title>/, it)),
+      url: unCdata(pick(/<link>([\s\S]*?)<\/link>/, it)),
+      snippet: unCdata(pick(/<description>([\s\S]*?)<\/description>/, it)) });
+  }
+  return cleanResults(out);
+}
+export function parseBingHtml(html) {
+  const chunks = String(html).split(/<li class="b_algo"/).slice(1);
+  return cleanResults(chunks.map((c) => {
+    const a = c.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    return { title: a ? a[2] : "", url: a ? a[1] : "", base: "https://www.bing.com/",
+      snippet: pick(/class="b_caption"[^>]*>\s*<p[^>]*>([\s\S]*?)<\/p>/, c) ||
+               pick(/<p[^>]*>([\s\S]*?)<\/p>/, c) };
+  }));
+}
+export function parseDdg(html) {
+  const out = [], s = String(html);
+  const re = /<a[^>]+class="[^"]*(?:result-link|result__a)[^"]*"[^>]*>/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const tag = m[0], rest = s.slice(re.lastIndex, re.lastIndex + 3000);
+    const end = rest.indexOf("</a>");
+    out.push({ title: end >= 0 ? rest.slice(0, end) : "",
+      url: pick(/href="([^"]+)"/, tag) || pick(/href='([^']+)'/, tag),
+      base: "https://duckduckgo.com/",
+      snippet: pick(/class="[^"]*(?:result-snippet|result__snippet)[^"]*"[^>]*>([\s\S]*?)<\/(?:td|a|div)>/, rest) });
+  }
+  return cleanResults(out);
+}
+export function parseSearxng(html, base) {
+  const chunks = String(html).split(/<article class="result/).slice(1);
+  const list = chunks.length ? chunks : String(html).split(/<div class="result/).slice(1);
+  return cleanResults(list.map((c) => {
+    const a = c.match(/<h[34][^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) ||
+              c.match(/<a[^>]+href="([^"]+)"[^>]*class="[^"]*url_header[^"]*"[^>]*>([\s\S]*?)<\/a>/);
+    return { title: a ? a[2] : "", url: a ? a[1] : "", base,
+      snippet: pick(/<p class="content"[^>]*>([\s\S]*?)<\/p>/, c) ||
+               pick(/<p[^>]*>([\s\S]*?)<\/p>/, c) };
+  }));
+}
+export const SEARCH_SOURCES = [
+  { name: "Bing", parse: parseBingHtml,
+    url: (q) => "https://www.bing.com/search?setlang=ja&cc=JP&q=" + encodeURIComponent(q) },
+  { name: "Bing", parse: parseBingRss,
+    url: (q) => "https://www.bing.com/search?format=rss&setlang=ja&cc=JP&q=" + encodeURIComponent(q) },
+  { name: "DuckDuckGo", parse: parseDdg,
+    url: (q) => "https://lite.duckduckgo.com/lite/?kl=jp-jp&q=" + encodeURIComponent(q) },
+  { name: "SearXNG", parse: (h) => parseSearxng(h, "https://opnxng.com/"),
+    url: (q) => "https://opnxng.com/search?language=ja&q=" + encodeURIComponent(q) },
+  { name: "DuckDuckGo", parse: parseDdg,
+    url: (q) => "https://html.duckduckgo.com/html/?kl=jp-jp&q=" + encodeURIComponent(q) },
+  { name: "SearXNG", parse: (h) => parseSearxng(h, "https://searx.be/"),
+    url: (q) => "https://searx.be/search?language=ja&q=" + encodeURIComponent(q) },
+  { name: "SearXNG", parse: (h) => parseSearxng(h, "https://search.inetol.net/"),
+    url: (q) => "https://search.inetol.net/search?language=ja&q=" + encodeURIComponent(q) },
+  { name: "SearXNG", parse: (h) => parseSearxng(h, "https://priv.au/"),
+    url: (q) => "https://priv.au/search?language=ja&q=" + encodeURIComponent(q) },
+];
+async function fetchSearchSource(src, q, fetchFn) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 4500);
+  try {
+    const r = await (fetchFn || fetch)(src.url(q), { signal: c.signal, redirect: "follow",
+      headers: { "User-Agent": BROWSER_UA, "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+        Accept: "text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8" } });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const results = src.parse(await r.text());
+    if (!results.length) throw new Error("結果なし");
+    // 無関係な結果を返す取得先を弾く（3文字以上の語がどれにも出てこない場合）
+    const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 3);
+    if (terms.length && !results.some((x) =>
+      terms.some((t) => (x.title + x.snippet).toLowerCase().includes(t))))
+      throw new Error("結果が無関係");
+    return { source: src.name, results };
+  } finally { clearTimeout(t); }
+}
+/* グループ内は並行取得し、3件以上取れた最初のものを採用（全滅時は最多のもの） */
+async function raceSearchGroup(sources, q, fetchFn) {
+  return new Promise((resolve) => {
+    let pending = sources.length, best = null, done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    if (!pending) return finish(null);
+    for (const src of sources) {
+      fetchSearchSource(src, q, fetchFn).then((r) => {
+        if (!best || r.results.length > best.results.length) best = r;
+        if (r.results.length >= 3) finish(r);
+        else if (--pending === 0) finish(best);
+      }).catch(() => { if (--pending === 0) finish(best); });
+    }
+  });
+}
+export async function fetchSearchResults(q, fetchFn) {
+  const groups = [[0], [1, 2, 3], [4, 5, 6, 7]];
+  let best = null;
+  for (const g of groups) {
+    const r = await raceSearchGroup(g.map((i) => SEARCH_SOURCES[i]), q, fetchFn);
+    if (r && (!best || r.results.length > best.results.length)) best = r;
+    if (best && best.results.length >= 3) return best;
+  }
+  return best;
+}
+export function renderSearchPage(query, results, origin, sourceName) {
+  const q = String(query || ""), eq = escapeHtml(q);
+  const googleUrl = "https://www.google.com/search?igu=1&q=" + encodeURIComponent(q);
+  const items = (results || []).map((r) => {
+    let host = ""; try { host = new URL(r.url).hostname; } catch {}
+    const disp = escapeHtml(r.url.replace(/^https?:\/\//, "").replace(/\/$/, ""));
+    return `<div class="r"><div class="site"><span class="fav">${escapeHtml((host[0] || "?").toUpperCase())}</span>` +
+      `<span class="host">${escapeHtml(host)}</span>` +
+      `<a class="ext" href="${escapeHtml(r.url)}" target="_blank" rel="noopener" title="外部で開く">↗</a></div>` +
+      `<a class="t" href="${escapeHtml(origin)}/?url=${encodeURIComponent(r.url)}">${escapeHtml(r.title)}</a>` +
+      `<div class="u">${disp}</div>` +
+      (r.snippet ? `<p class="s">${escapeHtml(r.snippet)}</p>` : "") + `</div>`;
+  }).join("\n");
+  const body = results && results.length ? items :
+    `<div class="empty"><h2>検索結果を取得できませんでした</h2>` +
+    `<p>検索先が一時的に応答していません。少し待って再検索するか、こちらから開いてください。</p>` +
+    `<p><a class="btn" href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener">Googleで開く ↗</a> ` +
+    `<a class="btn" href="https://www.bing.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener">Bingで開く ↗</a></p></div>`;
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>${eq} - 検索</title><style>` +
+    `:root{color-scheme:light dark}*{box-sizing:border-box}` +
+    `body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#fff;color:#202124}` +
+    `header{position:sticky;top:0;background:inherit;padding:14px 16px 10px;border-bottom:1px solid #dadce0}` +
+    `form{display:flex;gap:8px;max-width:680px}` +
+    `input{flex:1;font-size:16px;padding:11px 18px;border:1px solid #dadce0;border-radius:24px;outline:none;background:inherit;color:inherit}` +
+    `input:focus{box-shadow:0 1px 6px rgba(32,33,36,.28);border-color:transparent}` +
+    `button{font-size:15px;padding:0 20px;border:0;border-radius:24px;background:#1a73e8;color:#fff;cursor:pointer}` +
+    `main{max-width:680px;padding:8px 16px 40px}` +
+    `.r{margin:26px 0}.site{display:flex;align-items:center;gap:8px;font-size:13px;color:#4d5156}` +
+    `.fav{display:inline-flex;width:26px;height:26px;border-radius:50%;background:#f1f3f4;align-items:center;justify-content:center;font-weight:600}` +
+    `.ext{margin-left:auto;color:#70757a;text-decoration:none}` +
+    `.t{display:block;font-size:20px;line-height:1.3;color:#1a0dab;text-decoration:none;margin:4px 0 2px}` +
+    `.t:hover{text-decoration:underline}.u{font-size:12px;color:#006621;word-break:break-all}` +
+    `.s{margin:3px 0 0;font-size:14px;line-height:1.55;color:#4d5156}` +
+    `.note{font-size:12px;color:#70757a;margin-top:36px}` +
+    `.btn{display:inline-block;padding:9px 18px;border:1px solid #dadce0;border-radius:20px;color:#1a73e8;text-decoration:none}` +
+    `@media(prefers-color-scheme:dark){body{background:#202124;color:#e8eaed}header{border-color:#3c4043}` +
+    `input{border-color:#5f6368}.site,.s{color:#bdc1c6}.fav{background:#303134}.t{color:#8ab4f8}.u{color:#81c995}.btn{border-color:#5f6368;color:#8ab4f8}}` +
+    `</style></head><body><header><form action="/search" method="get">` +
+    `<input name="q" value="${eq}" autocomplete="off" aria-label="検索">` +
+    `<button type="submit">検索</button></form></header><main>${body}` +
+    (results && results.length
+      ? `<p class="note">結果を押すとHayato Browserの中で開きます。取得元: ${escapeHtml(sourceName || "")}</p>` : "") +
+    `</main><script>try{if(window.parent!==window)window.parent.postMessage(` +
+    `{hayatoNav:${JSON.stringify(googleUrl)},title:document.title},"*");}catch(e){}<\/script>` +
+    `</body></html>`;
+}
+async function handleSearch(reqUrl) {
+  const q = (reqUrl.searchParams.get("q") || "").trim().slice(0, 200);
+  const origin = reqUrl.origin;
+  const found = q ? await fetchSearchResults(q).catch(() => null) : null;
+  const headers = corsHeaders({ "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": found ? "private, max-age=60" : "no-store" });
+  return new Response(
+    renderSearchPage(q, found ? found.results : [], origin, found ? found.source : ""),
+    { status: 200, headers });
+}
+
 async function handle(request) {
   const reqUrl = new URL(request.url);
   if (reqUrl.pathname === "/health") return textResponse("ok");
+  if (reqUrl.pathname === "/search") return handleSearch(reqUrl);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
 
   const { url: target, error } = validateTarget(reqUrl.searchParams.get("url"));

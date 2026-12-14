@@ -104,6 +104,7 @@ export function rewriteSrcset(value, pageUrl, base) {
 export function injectionScript(base) {
   return `<script>(function(){
 var BASE=${JSON.stringify(base)};
+try{var cur=new URL(location.href).searchParams.get("url");if(cur&&window.parent!==window)window.parent.postMessage({hayatoNav:cur,title:document.title},"*");}catch(e){}
 function px(u){try{var a=new URL(u,location.href);if(!/^https?:$/.test(a.protocol))return u;if(a.origin===location.origin&&a.searchParams.get("url"))return a.href;var inner=a.searchParams.get("url");if(inner&&/\.workers\.dev$/i.test(a.hostname))return BASE+"?url="+encodeURIComponent(inner);return BASE+"?url="+encodeURIComponent(a.href);}catch(e){return u;}}
 document.addEventListener("click",function(e){
   var a=e.target.closest&&e.target.closest("a[href]");

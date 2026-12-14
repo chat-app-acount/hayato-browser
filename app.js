@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.2 軽量版 */
+/* Hayato Browser v2.2.1 軽量版 */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -110,6 +110,7 @@ function applySettings(){const s=state.settings;
 function togglePanel(force){state.settings.panelOpen=force!==undefined?force:!state.settings.panelOpen;save();applySettings();}
 /* タブ・表示 */
 const activeTab=()=>state.tabs.find(t=>t.id===state.activeTabId)||state.tabs[0];
+window.addEventListener("message",e=>{const d=e.data;if(!d||typeof d.hayatoNav!=="string")return;const t=activeTab();if(!t||t.viewMode!=="web")return;try{const u=new URL(d.hayatoNav);if(!/^https?:$/.test(u.protocol))return;if(t.url!==u.href){t.url=u.href;if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}$("#address-bar").value=u.href;save();renderTabs();updateStar();}}catch(_){}});
 function newTab(url="about:home",act=true){const t={id:uid(),url,history:[url],hIndex:0};
  state.tabs.push(t);if(act)state.activeTabId=t.id;save();renderTabs();if(act)showTab(t);return t;}
 function closeTab(id){const i=state.tabs.findIndex(t=>t.id===id);if(i<0)return;
@@ -126,7 +127,7 @@ function renderTabs(){const w=$("#tabs");w.innerHTML="";
   el.onauxclick=e=>{if(e.button===1)closeTab(t.id);};
   w.appendChild(el);}}
 function showTab(tab){if(!tab)return;const url=tab.url;
- $("#address-bar").value=url==="about:home"?"":url;
+ $("#address-bar").value=url==="about:home"?"":url;$("#address-bar").placeholder="URLを入力、または"+(ENGINES[state.settings.searchEngine]?.name||"")+"で検索 (Ctrl+L)";
  $("#back-btn").disabled=tab.hIndex<=0;$("#forward-btn").disabled=tab.hIndex>=tab.history.length-1;
  updateStar();
  const home=url==="about:home",reader=tab.viewMode==="reader"&&!home;

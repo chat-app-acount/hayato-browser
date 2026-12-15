@@ -2,9 +2,14 @@
 <html lang="ja"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Hayato Browser v2.5.1</title>
-<meta name="description" content="軽量ブラウザ風アプリ v2.5.1。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
+<title>Hayato Browser v2.6.0</title>
+<meta name="description" content="軽量ブラウザ風アプリ v2.6.0。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
 <meta name="theme-color" content="#10141c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hayato">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://hayato-browser.yui-rugby-1128.workers.dev">
@@ -19,7 +24,7 @@
 <div id="app">
  <div id="tabbar"><div id="tabs" role="tablist" aria-label="タブ"></div>
   <button id="new-tab-btn" class="ib" title="新しいタブ (Ctrl+T)">＋</button><span class="sp"></span>
-  <span class="badge">v2.5.1</span>
+  <span class="badge">v2.6.0</span>
   <button id="palette-btn" class="ib" title="コマンド (Ctrl+K)">⌘</button>
   <button id="help-btn" class="ib" title="ヘルプ">？</button></div>
  <div id="toolbar">
@@ -53,10 +58,11 @@
      <button data-qa="palette">⌘ コマンド</button>
      <button data-qa="settings">⚙ 設定</button>
      <button id="install-btn" class="hidden">⬇ アプリを入れる</button>
+     <button id="ipad-install-btn" class="hidden">📱 iPadにアプリとして追加</button>
     </div>
     <h2>ショートカット</h2><div id="shortcut-grid"></div>
     <h2>最近の履歴</h2><ul id="home-history" class="links"></ul>
-    <p class="foot">Hayato Browser v2.5.1 軽量版 — 検索もサイトもこの中で。</p>
+    <p class="foot">Hayato Browser v2.6.0 軽量版 — 検索もサイトもこの中で。</p>
    </div></div>
    <div id="web-view" class="view hidden">
     <div id="proxy-bar" class="hidden"><span id="proxy-bar-label">🛰 プロキシ表示中</span>
@@ -65,13 +71,29 @@
      <button id="proxy-off" class="tb">切る</button></div>
     <div id="blocked-card" class="hidden"><div class="blocked">
      <div class="bicon">🛡</div><h2 id="blocked-title">このサイトはそのまま表示できません</h2>
-     <p>プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。</p>
+     <p id="blocked-desc">プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。</p>
      <div class="bacts">
       <button id="blocked-proxy" class="pri">🛰 プロキシで開く</button>
-      <button id="blocked-reader" class="pri ghost">📖 リーダーで読む</button>
+      <a id="blocked-desktop" class="pri hidden" href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">💻 Windows版で開く（全サイト対応）</a>
       <button id="blocked-external" class="pri ghost">外部で開く ↗</button>
+      <button id="blocked-reader" class="pri ghost">📖 リーダーで読む</button>
       <button id="blocked-search" class="pri ghost">🔍 検索で探す</button>
      </div></div></div>
+    <div id="fail-card" class="hidden"><div class="blocked">
+     <div class="bicon">⚠</div><h2>ページを読み込めませんでした</h2>
+     <p id="fail-desc">サイト側の制限か、通信の問題かもしれません。</p>
+     <div class="bacts">
+      <button id="fail-retry" class="pri">⟳ もう一度試す</button>
+      <a class="pri ghost" href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">💻 Windows版で開く</a>
+      <button id="fail-external" class="pri ghost">外部で開く ↗</button>
+      <button id="fail-reader" class="pri ghost">📖 リーダーで読む</button>
+     </div></div></div>
+    <div id="find-bar" class="hidden"><input id="find-input" placeholder="ページ内を検索" aria-label="ページ内検索">
+     <span id="find-count"></span>
+     <button id="find-prev" class="ib sm" title="前へ">↑</button>
+     <button id="find-next" class="ib sm" title="次へ">↓</button>
+     <button id="find-close" class="ib sm" title="閉じる">✕</button></div>
+    <webview id="page-webview" class="hidden" partition="persist:hayato" allowpopups></webview>
     <iframe id="page-frame" title="Webページ" loading="eager" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
    </div>
    <div id="reader-view" class="view hidden">
@@ -150,7 +172,7 @@
 </div>
 
 <div id="settings-overlay" class="overlay hidden" role="dialog" aria-label="設定">
- <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.5.1</span>
+ <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.6.0</span>
   <button id="settings-close" class="ib">✕</button></div>
  <div class="mbody">
   <label class="field">表示<select id="set-theme">
@@ -181,6 +203,10 @@
    <button id="api-test" class="tb">接続テスト</button>
    <button id="api-clear" class="tb danger">キーを削除</button></div>
   <p id="api-status" class="hint"></p>
+  <hr><h3>💻 デスクトップ版 / 📱 iPad</h3>
+  <p class="hint" id="desktop-hint">Windows版は本物のブラウザとして動くため、ChatGPTなどプロキシを弾くサイトもそのまま開けます。iPadは「共有 → ホーム画面に追加」でアプリとして使えます。</p>
+  <div class="row wrap"><a class="pri sm" href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">Windows版を入手 ↗</a>
+   <button id="ipad-how-btn" class="tb">iPadへの入れ方</button></div>
   <hr><h3>💾 データ</h3>
   <div class="row wrap"><button id="export-data" class="pri sm">書き出し</button>
    <label class="pri sm flabel">読み込み<input type="file" id="import-data" accept="application/json" hidden></label>
@@ -218,8 +244,15 @@
    <tr><td>Ctrl+D</td><td>ブックマーク</td></tr>
    <tr><td>Ctrl+1〜9</td><td>タブ切替</td></tr>
    <tr><td>Alt+←/→</td><td>戻る/進む</td></tr>
+   <tr><td>Ctrl+Tab</td><td>次のタブ</td></tr>
+   <tr><td>Ctrl+R</td><td>再読み込み</td></tr>
+   <tr><td>Ctrl+F</td><td>ページ内検索（デスクトップ版）</td></tr>
   </table>
-  <p class="hint">検索とサイト表示はこの中で完結します。表示を拒否するサイトは組み込みプロキシ経由で自動表示します。ログイン・決済・DRM動画などはサイト側の制限で動かないことがあります。AI自動生成は自分のAPIキーを設定したときだけ動きます。</p>
+  <p class="hint">検索とサイト表示はこの中で完結します。表示を拒否するサイトは組み込みプロキシ経由で自動表示します。ChatGPTなどプロキシ自体を弾くサイトは、Windows版（本物のブラウザとして動作）ならそのまま開けます。</p>
+  <h3>📱 iPadにアプリとして入れる</h3>
+  <ol class="steps"><li>Safariでこのページを開く</li><li>共有ボタン（□↑）を押す</li>
+  <li>「ホーム画面に追加」を選ぶ</li><li>ホーム画面のアイコンから全画面アプリとして起動</li></ol>
+  <p class="hint">AI自動生成は自分のAPIキーを設定したときだけ動きます。</p>
  </div></div>
 </div>
 

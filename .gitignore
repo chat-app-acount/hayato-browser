@@ -1,0 +1,8 @@
+node_modules/
+release/
+ios-app/www/*
+!ios-app/www/.gitkeep
+ios-app/ios/App/App/public/
+ios-app/ios/App/Pods/
+*.log
+.DS_Store

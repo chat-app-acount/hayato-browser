@@ -124,3 +124,28 @@ body.panel-left #side-panel{right:auto;left:0}
 #load-bar.done::after{animation:none;transform:scaleX(1);transition:transform .2s ease,opacity .25s ease;opacity:0}
 @keyframes loadslide{0%{transform:scaleX(0)}55%{transform:scaleX(.72)}100%{transform:scaleX(.94)}}
 @media(prefers-reduced-motion:reduce){#load-bar.on::after{animation:none;transform:scaleX(.6)}}
+
+/* v2.6.0: デスクトップ(webview)/iPad/エラー画面/ページ内検索 */
+#page-webview{flex:1;width:100%;border:0;background:#fff}
+#fail-card{flex:1;display:flex;align-items:center;justify-content:center;padding:20px}
+#blocked-card .bacts a,#fail-card .bacts a{text-align:center}
+#find-bar{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+#find-bar input{flex:1;max-width:340px;border-radius:99px}
+#find-count{color:var(--muted);font-size:12px;min-width:52px}
+#app{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+@media(pointer:coarse){
+ .ib{width:44px;height:44px}.ib.sm{width:36px;height:36px}
+ .tab{padding:10px 12px}.bmchip{padding:7px 12px}
+ .qa button,.agrid button{padding:12px 14px}
+ input,select,textarea{font-size:16px} /* iOSの自動ズーム防止 */
+}
+@media(max-width:1180px){#side-panel{width:320px}}
+@media(max-width:1024px){
+ #side-panel{width:300px}
+ #address-suggest{left:8px;right:8px}
+}
+@media(max-width:860px){
+ #side-panel{position:absolute;right:0;top:0;bottom:0;width:min(350px,92vw);z-index:50;box-shadow:-8px 0 24px rgba(0,0,0,.35)}
+ body.panel-left #side-panel{right:auto;left:0;box-shadow:8px 0 24px rgba(0,0,0,.35)}
+ #drawer{position:absolute;right:0;top:0;bottom:0;z-index:45;width:min(300px,88vw)}
+}

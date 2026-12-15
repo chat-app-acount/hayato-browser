@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.5.1 軽量版 */
+/* Hayato Browser v2.6.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -11,6 +11,17 @@ const ENGINES={
  duckduckgo:{name:"DuckDuckGo",url:"https://duckduckgo.com/?q=",embed:false},
  yahoo:{name:"Yahoo! JAPAN",url:"https://search.yahoo.co.jp/search?p=",embed:false}};
 const BLOCKERS=["google.com","google.co.jp","github.com","facebook.com","instagram.com","twitter.com","x.com","chatgpt.com","claude.ai","gemini.google.com","amazon.co.jp","amazon.com","netflix.com","line.me","notion.so","docs.google.com","drive.google.com","mail.google.com","accounts.google.com","apple.com","microsoft.com","live.com","yahoo.co.jp","search.yahoo.co.jp","rakuten.co.jp","duckduckgo.com","youtube.com","monica.im","deepl.com","translate.google.com","weathernews.jp"];
+/* プロキシ自体を弾くサイト（Web版では案内カード、デスクトップ/iPadアプリ版では直接開く） */
+const HARD_BLOCKED=["chatgpt.com","claude.ai","gemini.google.com","netflix.com","accounts.google.com",
+ "mail.google.com","drive.google.com","docs.google.com","instagram.com","facebook.com",
+ "x.com","twitter.com","linkedin.com","paypal.com","openai.com","auth.openai.com"];
+const isElectronUA=()=>/Electron/i.test(navigator.userAgent||"")||!!window.hayatoDesktop;
+const capPlugin=()=>window.Capacitor?.Plugins?.HayatoWebView||null;
+const isCapacitor=()=>!!(window.Capacitor?.isNativePlatform?.()&&capPlugin());
+const isNative=()=>isElectronUA()||isCapacitor();
+function hardBlocked(url){if(!url||isNative())return false;
+ try{const h=new URL(url).hostname.replace(/^www\./,"");
+  return HARD_BLOCKED.some(d=>h===d||h.endsWith("."+d));}catch{return false;}}
 const SHORTCUTS=[["YouTube","https://www.youtube.com/","#e62117"],["Wikipedia","https://ja.wikipedia.org/","#5b6b85"],["GitHub","https://github.com/","#24292f"],["ChatGPT","https://chatgpt.com/","#10a37f"],["Claude","https://claude.ai/","#d97757"],["Monica","https://monica.im/","#6c5ce7"],["天気","https://weathernews.jp/","#0284c7"],["地図","https://www.openstreetmap.org/","#7bc47f"]];
 function defaults(){return{
  settings:{themeMode:"dark",searchEngine:"google",panelSide:"right",panelOpen:innerWidth>900,
@@ -81,8 +92,8 @@ function embedUrl(url){const yt=youtubeEmbedUrl(url);if(yt)return yt;
   const q=u.searchParams.get("q")||u.pathname.split("/place/")[1]||"Tokyo";
   return"https://maps.google.com/maps?q="+encodeURIComponent(decodeURIComponent(q))+"&output=embed";}
  }catch{}return url;}
-const isElectron=()=>/Electron/i.test(navigator.userAgent||"");
-function likelyBlocked(url){if(!url||url.startsWith("about:")||isElectron())return false;
+const isElectron=isElectronUA;
+function likelyBlocked(url){if(!url||url.startsWith("about:")||isNative())return false;
  try{const u=new URL(url),h=u.hostname.replace(/^www\./,"");
   if(h==="bing.com"&&u.pathname.startsWith("/search"))return false;
   if((h==="google.com"||h==="google.co.jp")&&u.pathname.startsWith("/search")&&u.searchParams.get("igu")==="1")return false;
@@ -97,7 +108,7 @@ function normalizeProxy(input){let v=String(input||"").trim();if(!v)return"";
   return(u.origin+u.pathname).replace(/\/+$/,"");}catch{return"";}}
 const proxyBase=()=>state.settings.proxyEnabled===false?"":(normalizeProxy(state.settings.proxyUrl)||DEFAULT_PROXY);
 const proxyUrlFor=url=>{const b=proxyBase();return b&&/^https?:/i.test(url||"")?b+"/?url="+encodeURIComponent(url):"";};
-function shouldProxy(tab,url){if(!proxyBase()||!/^https?:/i.test(url||""))return false;
+function shouldProxy(tab,url){if(isNative()||!proxyBase()||!/^https?:/i.test(url||""))return false;
  if(tab?.proxyOff)return false;if(tab?.forceProxy)return true;return likelyBlocked(url);}
 async function testProxy(raw){const base=normalizeProxy(raw)||DEFAULT_PROXY;
  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
@@ -140,7 +151,7 @@ window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=$(
  try{const u=new URL(d.hayatoNav);if(!/^https?:$/.test(u.protocol))return;
   const wasProxied=(frame.dataset.cur||"").startsWith(proxyBase()||"\0")||!!searchQueryOf(t.url);
   if(wasProxied&&!searchQueryOf(u.href)&&!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)){t.forceProxy=true;t.proxyOff=false;}
-  endLoad();
+  endLoad();hideFail();
   if(t.url!==u.href){t.url=u.href;
    if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}
    $("#address-bar").value=u.href;save();renderTabs();updateStar();
@@ -157,7 +168,7 @@ function closeTab(id){const i=state.tabs.findIndex(t=>t.id===id);if(i<0)return;
 function renderTabs(){const w=$("#tabs");w.innerHTML="";
  for(const t of state.tabs){const el=document.createElement("div");
   el.className="tab"+(t.id===state.activeTabId?" on":"");el.title=t.url;
-  el.innerHTML=`<span class="tt">${esc(titleOf(t.url))}</span><button class="tx" aria-label="閉じる">✕</button>`;
+  el.innerHTML=`<span class="tt">${esc(t.title||titleOf(t.url))}</span><button class="tx" aria-label="閉じる">✕</button>`;
   el.onclick=e=>{if(e.target.closest(".tx"))closeTab(t.id);
    else{state.activeTabId=t.id;save();renderTabs();showTab(t);}};
   el.onauxclick=e=>{if(e.button===1)closeTab(t.id);};
@@ -170,6 +181,7 @@ function showTab(tab){if(!tab)return;hideSuggest();const url=tab.url;
  $("#home-view").classList.toggle("hidden",!home);
  $("#reader-view").classList.toggle("hidden",!reader);
  $("#web-view").classList.toggle("hidden",home||reader);
+ if(home||reader){if(isCapacitor())capPlugin().hide().catch(()=>{});}
  if(home){endLoad();renderHome();return;}
  if(reader){endLoad();openReader(tab,url);return;}
  loadPage(tab,url);}
@@ -177,7 +189,10 @@ function showTab(tab){if(!tab)return;hideSuggest();const url=tab.url;
 function searchQueryOf(url){try{const u=new URL(url),h=u.hostname.replace(/^www\./,"");
  if(((h==="google.com"||h==="google.co.jp")||h==="bing.com")&&u.pathname.startsWith("/search"))
   return u.searchParams.get("q")||"";}catch{}return null;}
-function frameSrcFor(tab,url){const blocked=likelyBlocked(url),q=searchQueryOf(url);
+function frameSrcFor(tab,url){
+ if(isNative()){const emb=embedUrl(url); // YouTube動画/地図は高速経路、それ以外は直接表示
+  return{src:emb,blocked:false,useP:false,useSearch:false,useEmbed:emb!==url,useYt:false,native:true};}
+ const blocked=likelyBlocked(url),q=searchQueryOf(url);
  const emb=embedUrl(url),useEmbed=emb!==url&&!tab.forceProxy;
  const useSearch=!useEmbed&&q!==null&&!!proxyBase()&&!tab.proxyOff;
  const useYt=!useEmbed&&!useSearch&&youtubeBrowseUrl(url)&&!!proxyBase()&&!tab.proxyOff;
@@ -194,17 +209,47 @@ function startLoad(){const b=$("#load-bar");if(!b)return;
 function endLoad(){const b=$("#load-bar");if(!b||!b.classList.contains("on"))return;
  clearTimeout(loadTimer);b.classList.add("done");
  setTimeout(()=>b.classList.remove("on","done"),250);}
-function loadPage(tab,url){const frame=$("#page-frame");
+const pageView=()=>isElectronUA()?$("#page-webview"):$("#page-frame");
+let failTimer=null;
+function hideFail(){$("#fail-card")?.classList.add("hidden");clearTimeout(failTimer);}
+function showFail(msg){endLoad();const c=$("#fail-card");if(!c)return;
+ if(msg)$("#fail-desc").textContent=msg;
+ c.classList.remove("hidden");
+ $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");}
+function showBlocked(tab,url,hard){hideFail();
+ $("#blocked-card").classList.remove("hidden");
+ $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ $("#proxy-bar").classList.add("hidden");endLoad();
+ $("#blocked-title").textContent=hard?`${hostOf(url)} はWeb版では開けません`:"このサイトはそのまま表示できません";
+ $("#blocked-desc").textContent=hard
+  ?"このサイトはプロキシ経由のアクセスを弾いています。Windows版（本物のブラウザとして動作）ならそのまま開けます。外部で開くか、本文だけリーダーで読むこともできます。"
+  :"プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。";
+ $("#blocked-desktop").classList.toggle("hidden",!hard);
+ $("#blocked-proxy").textContent=hard?"🛰 それでもプロキシで試す":"🛰 プロキシで開く";}
+function loadPage(tab,url){hideFail();
  const{src,blocked,useP,useSearch,useEmbed,useYt}=frameSrcFor(tab,url);
- $("#blocked-card").classList.toggle("hidden",!(blocked&&!useP&&!useEmbed));
- frame.classList.toggle("hidden",blocked&&!useP&&!useEmbed);
+ if(!isNative()&&hardBlocked(url)&&!tab.tryHard){showBlocked(tab,url,true);return;}
+ if(blocked&&!useP&&!useEmbed&&!isNative()){showBlocked(tab,url,false);return;}
+ $("#blocked-card").classList.add("hidden");
  $("#proxy-bar").classList.toggle("hidden",!useP);
  $("#proxy-bar-label").textContent=useYt?"▶ YouTube — 動画を押すとこの中で再生":useSearch?"🔎 検索結果 — サイトを押すとこの中で開きます":"🛰 プロキシ表示中";
- if(frame.dataset.cur!==src){frame.dataset.cur=src;
-  if(blocked&&!useP&&!useEmbed){frame.src="about:blank";endLoad();}
-  else{startLoad();frame.src=src;}}}
+ if(isCapacitor()){ // iPadアプリ: ネイティブWKWebViewを重ねて表示（直接接続）
+  $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+  const r=$("#content").getBoundingClientRect();
+  startLoad();
+  capPlugin().show({url:src,x:r.x,y:r.y,width:r.width,height:r.height}).catch(()=>showFail());
+  tab._nativeSrc=src;return;}
+ const view=pageView(),other=isElectronUA()?$("#page-frame"):$("#page-webview");
+ other?.classList.add("hidden");view.classList.remove("hidden");
+ if(view.dataset.cur!==src){view.dataset.cur=src;startLoad();
+  view.setAttribute("src",src);try{view.src=src;}catch{}
+  clearTimeout(failTimer);
+  if(!isNative())failTimer=setTimeout(()=>{ // 真っ白のまま固まったら案内を出す
+   if(activeTab()===tab&&tab.viewMode==="web"&&!$("#load-bar").classList.contains("done"))
+    showFail("読み込みに時間がかかっています。サイト側の制限かもしれません。");
+  },25000);}}
 function navigate(tab,url,push=true){if(!tab||!url)return;
- hideSuggest();
+ hideSuggest();hideFail();if(tab.url!==url)tab.tryHard=false;
  tab.viewMode="web";
  if(isEmbeddable(url)||youtubeBrowseUrl(url))tab.forceProxy=false; // YouTube等は高速経路を優先
  if(push&&tab.url!==url){tab.history=tab.history.slice(0,tab.hIndex+1);tab.history.push(url);tab.hIndex++;}
@@ -212,9 +257,33 @@ function navigate(tab,url,push=true){if(!tab||!url)return;
  if(/^https?:/i.test(url)){state.history=[{url,title:titleOf(url),ts:Date.now()},
   ...state.history.filter(h=>h.url!==url)].slice(0,200);}
  save();renderTabs();showTab(tab);}
-const goBack=()=>{const t=activeTab();if(t&&t.hIndex>0){t.hIndex--;t.url=t.history[t.hIndex];t.viewMode="web";save();renderTabs();showTab(t);}};
-const goForward=()=>{const t=activeTab();if(t&&t.hIndex<t.history.length-1){t.hIndex++;t.url=t.history[t.hIndex];t.viewMode="web";save();renderTabs();showTab(t);}};
-const openExternal=url=>{if(url&&/^https?:/i.test(url))window.open(url,"_blank","noopener");};
+function syncNav(url,title){const t=activeTab();if(!t||!/^https?:/i.test(url||""))return;
+ if(title)t.title=title;
+ if(t.url!==url){
+  if(t.history[t.hIndex-1]===url)t.hIndex--;
+  else if(t.history[t.hIndex+1]===url)t.hIndex++;
+  else{t.history=t.history.slice(0,t.hIndex+1);t.history.push(url);t.hIndex++;}
+  t.url=url;state.history=[{url,title:title||titleOf(url),ts:Date.now()},
+   ...state.history.filter(h=>h.url!==url)].slice(0,200);}
+ $("#address-bar").value=url;save();renderTabs();updateStar();
+ $("#back-btn").disabled=t.hIndex<=0;$("#forward-btn").disabled=t.hIndex>=t.history.length-1;}
+const goBack=()=>{const t=activeTab();if(!t)return;
+ if(isElectronUA()&&t.viewMode==="web"){const v=$("#page-webview");
+  try{if(v.canGoBack&&v.canGoBack()){v.goBack();return;}}catch{}}
+ if(isCapacitor()&&t.viewMode==="web"){capPlugin().goBack().catch(()=>{});return;}
+ if(t.hIndex>0){t.hIndex--;t.url=t.history[t.hIndex];t.viewMode="web";save();renderTabs();showTab(t);}};
+const goForward=()=>{const t=activeTab();if(!t)return;
+ if(isElectronUA()&&t.viewMode==="web"){const v=$("#page-webview");
+  try{if(v.canGoForward&&v.canGoForward()){v.goForward();return;}}catch{}}
+ if(isCapacitor()&&t.viewMode==="web"){capPlugin().goForward().catch(()=>{});return;}
+ if(t.hIndex<t.history.length-1){t.hIndex++;t.url=t.history[t.hIndex];t.viewMode="web";save();renderTabs();showTab(t);}};
+function reloadPage(){const t=activeTab();if(!t)return;hideFail();
+ if(isElectronUA()&&t.viewMode==="web"){try{$("#page-webview").reload();startLoad();return;}catch{}}
+ if(isCapacitor()&&t.viewMode==="web"){capPlugin().reload().catch(()=>{});startLoad();return;}
+ pageView().dataset.cur="";showTab(t);}
+const openExternal=url=>{if(!url||!/^https?:/i.test(url))return;
+ if(window.hayatoDesktop?.openExternal)window.hayatoDesktop.openExternal(url);
+ else window.open(url,"_blank","noopener");};
 const goHome=()=>navigate(activeTab(),"about:home");
 function openSearch(q,newTabFlag){q=String(q||"").trim();if(!q)return;
  if(!engine().embed){toast(engine().name+"は外部で開きます");window.open(searchUrl(q),"_blank","noopener");return;}
@@ -608,8 +677,7 @@ function bindSettings(){const s=()=>state.settings;
 function bindEvents(){
  $("#new-tab-btn").onclick=()=>newTab();
  $("#back-btn").onclick=goBack;$("#forward-btn").onclick=goForward;
- $("#reload-btn").onclick=()=>{const t=activeTab();if(!t)return;
-  $("#page-frame").dataset.cur="";showTab(t);};
+ $("#reload-btn").onclick=reloadPage;
  $("#home-btn").onclick=goHome;
  $("#address-form").onsubmit=e=>{e.preventDefault();hideSuggest();
   handleInput($("#address-bar").value,{external:e.ctrlKey||e.metaKey});};
@@ -631,6 +699,7 @@ function bindEvents(){
   copyText(c?c.text:$("#reader-article").innerText,"本文をコピーしました");};
  $("#reader-summarize").onclick=summarizePage;
  $("#proxy-btn").onclick=()=>{const t=activeTab();if(!t||t.url.startsWith("about:"))return;
+  if(isNative()){toast("アプリ版は直接接続なのでプロキシは不要です");return;}
   if(!proxyBase()){state.settings.proxyEnabled=true;save();syncSettings();}
   const on=shouldProxy(t,t.url);
   t.forceProxy=!on;t.proxyOff=on;save();$("#page-frame").dataset.cur="";showTab(t);
@@ -639,8 +708,16 @@ function bindEvents(){
  $("#proxy-reader").onclick=()=>toggleReader(true);
  $("#proxy-external").onclick=()=>openExternal(activeTab()?.url);
  $("#blocked-proxy").onclick=()=>{const t=activeTab();if(!t)return;
-  state.settings.proxyEnabled=true;t.proxyOff=false;t.forceProxy=true;save();
+  state.settings.proxyEnabled=true;t.proxyOff=false;t.forceProxy=true;t.tryHard=true;save();
   $("#page-frame").dataset.cur="";showTab(t);};
+ $("#fail-retry").onclick=()=>{hideFail();const t=activeTab();if(!t)return;
+  pageView().dataset.cur="";showTab(t);};
+ $("#fail-external").onclick=()=>openExternal(activeTab()?.url);
+ $("#fail-reader").onclick=()=>{hideFail();toggleReader(true);};
+ $("#ipad-how-btn").onclick=()=>{$("#settings-overlay").classList.add("hidden");
+  $("#help-overlay").classList.remove("hidden");};
+ const ipadBtn=$("#ipad-install-btn");
+ if(ipadBtn)ipadBtn.onclick=()=>$("#help-overlay").classList.remove("hidden");
  $("#blocked-reader").onclick=()=>toggleReader(true);
  $("#blocked-external").onclick=()=>openExternal(activeTab()?.url);
  $("#blocked-search").onclick=()=>openSearch(hostOf(activeTab()?.url||""));
@@ -703,8 +780,12 @@ function bindEvents(){
    for(const id of["settings-overlay","help-overlay","proxy-overlay"])$("#"+id).classList.add("hidden");return;}
   if(e.altKey&&e.key==="ArrowLeft"){e.preventDefault();goBack();return;}
   if(e.altKey&&e.key==="ArrowRight"){e.preventDefault();goForward();return;}
+  if(e.key==="F5"){e.preventDefault();reloadPage();return;}
   if(!mod)return;const k=e.key.toLowerCase();
-  if(k==="t"){e.preventDefault();newTab();}
+  if(k==="tab"){e.preventDefault();cycleTab(e.shiftKey?-1:1);}
+  else if(k==="r"){e.preventDefault();reloadPage();}
+  else if(k==="f"){e.preventDefault();openFind();}
+  else if(k==="t"){e.preventDefault();newTab();}
   else if(k==="w"){e.preventDefault();closeTab(state.activeTabId);}
   else if(k==="l"){e.preventDefault();$("#address-bar").focus();$("#address-bar").select();}
   else if(k==="k"&&e.shiftKey){e.preventDefault();togglePanel();}
@@ -717,21 +798,110 @@ function bindEvents(){
   $("#install-btn").classList.remove("hidden");});
  $("#install-btn").onclick=async()=>{if(installEvent){installEvent.prompt();installEvent=null;}};
 }
+function cycleTab(dir){if(state.tabs.length<2)return;
+ const i=state.tabs.findIndex(t=>t.id===state.activeTabId);
+ const n=state.tabs[(i+dir+state.tabs.length)%state.tabs.length];
+ state.activeTabId=n.id;save();renderTabs();showTab(n);}
+function openFind(){const bar=$("#find-bar");bar.classList.remove("hidden");
+ $("#find-input").focus();$("#find-input").select();}
+function closeFind(){$("#find-bar").classList.add("hidden");
+ try{$("#page-webview")?.stopFindInPage?.("clearSelection");}catch{}}
+function findInPage(forward=true){const q=$("#find-input").value;if(!q)return;
+ if(isElectronUA()){try{$("#page-webview").findInPage(q,{forward,findNext:true});return;}catch{}}
+ if(isCapacitor()){capPlugin().find({query:q,forward}).catch(()=>{});return;}
+ toast("ページ内検索はアプリ版で使えます。リーダー表示中はブラウザの検索が使えます");}
+function bindFind(){
+ $("#find-next").onclick=()=>findInPage(true);
+ $("#find-prev").onclick=()=>findInPage(false);
+ $("#find-close").onclick=closeFind;
+ $("#find-input").addEventListener("keydown",e=>{
+  if(e.key==="Enter"){e.preventDefault();findInPage(!e.shiftKey);}
+  else if(e.key==="Escape")closeFind();});
+ $("#page-webview")?.addEventListener?.("found-in-page",e=>{
+  const r=e.result||{};$("#find-count").textContent=r.matches?`${r.activeMatchOrdinal}/${r.matches}`:"0件";});}
+function handleShortcut(action){
+ const map={"new-tab":()=>newTab(),"close-tab":()=>closeTab(state.activeTabId),
+  address:()=>{$("#address-bar").focus();$("#address-bar").select();},
+  reload:reloadPage,palette:openPalette,panel:()=>togglePanel(),
+  bookmark:()=>$("#bookmark-toggle").click(),find:openFind,
+  back:goBack,forward:goForward,home:goHome,
+  "next-tab":()=>cycleTab(1),"prev-tab":()=>cycleTab(-1),
+  bookmarks:()=>openDrawer("bookmarks"),history:()=>openDrawer("history"),
+  help:()=>$("#help-overlay").classList.remove("hidden")};
+ if(map[action])map[action]();
+ else if(/^tab-[1-9]$/.test(action)){const t=state.tabs[Number(action[4])-1];
+  if(t){state.activeTabId=t.id;save();renderTabs();showTab(t);}}}
+function bindNative(){
+ if(isElectronUA()){
+  const v=$("#page-webview");
+  v.addEventListener("did-start-loading",startLoad);
+  v.addEventListener("did-stop-loading",()=>{endLoad();hideFail();});
+  v.addEventListener("did-navigate",e=>syncNav(e.url));
+  v.addEventListener("did-navigate-in-page",e=>{if(e.isMainFrame)syncNav(e.url);});
+  v.addEventListener("page-title-updated",e=>{const t=activeTab();
+   if(t){t.title=e.title;save();renderTabs();}});
+  v.addEventListener("new-window",e=>{e.preventDefault();if(e.url)newTab(e.url);});
+  v.addEventListener("did-fail-load",e=>{
+   if(e.errorCode===-3||!e.isMainFrame)return; // 中断は無視
+   showFail(`読み込めませんでした（${e.errorDescription||e.errorCode}）。通信を確認してもう一度試してください。`);});
+  window.hayatoDesktop?.onShortcut?.(handleShortcut);
+  window.hayatoDesktop?.onOpenTab?.(url=>newTab(url));
+  window.hayatoDesktop?.onDownload?.(info=>{
+   toast(info.state==="completed"?`⬇ ダウンロード完了: ${info.name}`
+    :info.state==="started"?`⬇ ダウンロード中: ${info.name}`:`ダウンロード${info.state}: ${info.name}`);});
+ }
+ if(isCapacitor()){
+  const pl=capPlugin();
+  pl.addListener?.("navigation",e=>{endLoad();hideFail();syncNav(e.url,e.title);});
+  pl.addListener?.("title",e=>{const t=activeTab();if(t&&e.title){t.title=e.title;save();renderTabs();}});
+  pl.addListener?.("newWindow",e=>{if(e.url)newTab(e.url);});
+  pl.addListener?.("loadError",e=>showFail(e.message||"読み込めませんでした。"));
+  const syncFrame=()=>{const t=activeTab();
+   const overlayOpen=["settings-overlay","help-overlay","palette-overlay","proxy-overlay"]
+    .some(id=>!$("#"+id).classList.contains("hidden"))
+    ||!$("#drawer").classList.contains("hidden")
+    ||!$("#find-bar").classList.contains("hidden");
+   if(!t||t.viewMode!=="web"||t.url.startsWith("about:")||overlayOpen){
+    pl.hide().catch(()=>{});return;}
+   const r=$("#content").getBoundingClientRect();
+   pl.show({url:t._nativeSrc||embedUrl(t.url),x:r.x,y:r.y,width:r.width,height:r.height}).catch(()=>{});};
+  let rz=null;
+  addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(syncFrame,120);});
+  if(window.ResizeObserver)new ResizeObserver(()=>{clearTimeout(rz);rz=setTimeout(syncFrame,60);})
+   .observe($("#content"));
+  const mo=new MutationObserver(()=>{clearTimeout(rz);rz=setTimeout(syncFrame,30);});
+  for(const id of["settings-overlay","help-overlay","palette-overlay","proxy-overlay","drawer","find-bar","side-panel"])
+   mo.observe($("#"+id),{attributes:true,attributeFilter:["class"]});
+ }
+ if(isNative()){
+  $("#proxy-btn").title="アプリ版は直接接続（プロキシ不要）";
+  const dh=$("#desktop-hint");
+  if(dh)dh.textContent=isCapacitor()
+   ?"iPadアプリ版は直接接続なので、ChatGPTなどもそのまま開けます。"
+   :"デスクトップ版は直接接続なので、ChatGPTなどもそのまま開けます。プロキシ設定は不要です。";
+ }
+ // iPad Safari: ホーム画面追加の案内
+ const isIOS=/iPad|iPhone/.test(navigator.userAgent)||
+  (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+ const standalone=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
+ if(isIOS&&!standalone&&!isCapacitor())$("#ipad-install-btn")?.classList.remove("hidden");
+}
 function init(){
  for(const t of state.tabs){if(!Array.isArray(t.history)||!t.history.length)t.history=[t.url];
   if(typeof t.hIndex!=="number"||t.hIndex<0||t.hIndex>=t.history.length)t.hIndex=t.history.length-1;
   if(t.viewMode!=="reader")t.viewMode="web";}
  if(!state.tabs.length)state.tabs=[{id:uid(),url:"about:home",history:["about:home"],hIndex:0}];
  if(!state.tabs.some(t=>t.id===state.activeTabId))state.activeTabId=state.tabs[0].id;
- applySettings();bindEvents();bindSettings();fillUnits();
- $("#page-frame").addEventListener("load",endLoad);
+ applySettings();bindEvents();bindSettings();fillUnits();bindFind();bindNative();
+ $("#page-frame").addEventListener("load",()=>{endLoad();clearTimeout(failTimer);});
  try{const pb=proxyBase();if(pb){const l=document.createElement("link");
   l.rel="preconnect";l.href=new URL(pb).origin;document.head.appendChild(l);}}catch{}
  renderTabs();renderBookmarkBar();renderChat();setPanelTab(state.panelTab||"chat");
  tickClock();setInterval(tickClock,20000);
  const frame=$("#page-frame");frame.dataset.cur="";frame.removeAttribute("src");
+ const wv=$("#page-webview");if(wv)wv.dataset.cur="";
  showTab(activeTab());
- if("serviceWorker" in navigator&&location.protocol.startsWith("http"))
+ if("serviceWorker" in navigator&&location.protocol.startsWith("http")&&!isNative())
   navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
 init();

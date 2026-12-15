@@ -1,0 +1,4 @@
+{"name":"hayato-browser-ios","version":"2.6.0","private":true,"description":"Hayato Browser iPad/iPhone版（Capacitor + WKWebView直接接続）",
+"scripts":{"sync-web":"node scripts/sync-web.mjs","sync":"npm run sync-web && npx cap sync ios","open":"npx cap open ios","build:sim":"xcodebuild -workspace ios/App/App.xcworkspace -scheme App -sdk iphonesimulator -configuration Debug build CODE_SIGNING_ALLOWED=NO"},
+"dependencies":{"@capacitor/core":"^6.2.0","@capacitor/ios":"^6.2.0"},
+"devDependencies":{"@capacitor/cli":"^6.2.0","typescript":"^5.6.0"}}

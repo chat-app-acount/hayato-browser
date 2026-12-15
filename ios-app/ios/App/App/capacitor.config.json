@@ -1,0 +1,11 @@
+{
+	"appId": "com.hayato.browser",
+	"appName": "Hayato Browser",
+	"webDir": "www",
+	"backgroundColor": "#10141c",
+	"ios": {
+		"contentInset": "never",
+		"limitsNavigationsToAppBoundDomains": false
+	},
+	"packageClassList": []
+}

@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ja"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hayato Browser v2.6.0</title>
+<meta name="description" content="軽量ブラウザ風アプリ v2.6.0。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
+<meta name="theme-color" content="#10141c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hayato">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://hayato-browser.yui-rugby-1128.workers.dev">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
+<link rel="preconnect" href="https://www.google.com">
+<link rel="dns-prefetch" href="https://i.ytimg.com">
+<link rel="dns-prefetch" href="https://upload.wikimedia.org">
+<link rel="dns-prefetch" href="https://github.githubassets.com">
+<link rel="dns-prefetch" href="https://fonts.gstatic.com">
+<link rel="stylesheet" href="styles.css">
+</head><body>
+<div id="app">
+ <div id="tabbar"><div id="tabs" role="tablist" aria-label="タブ"></div>
+  <button id="new-tab-btn" class="ib" title="新しいタブ (Ctrl+T)">＋</button><span class="sp"></span>
+  <span class="badge">v2.6.0</span>
+  <button id="palette-btn" class="ib" title="コマンド (Ctrl+K)">⌘</button>
+  <button id="help-btn" class="ib" title="ヘルプ">？</button></div>
+ <div id="toolbar">
+  <button id="back-btn" class="ib" title="戻る">←</button>
+  <button id="forward-btn" class="ib" title="進む">→</button>
+  <button id="reload-btn" class="ib" title="再読み込み">⟳</button>
+  <button id="home-btn" class="ib" title="ホーム">⌂</button>
+  <form id="address-form" autocomplete="off"><span aria-hidden="true">🔍</span>
+   <input id="address-bar" placeholder="URLを入力、または検索 (Ctrl+L)" aria-label="アドレスバー" spellcheck="false">
+   <button type="button" id="bookmark-toggle" class="ib sm" title="ブックマーク">☆</button></form>
+  <div id="address-suggest" class="hidden"></div>
+  <button id="reader-btn" class="ib" title="リーダー（本文だけ読む）">📖</button>
+  <button id="proxy-btn" class="ib" title="プロキシ表示切替">🛰</button>
+  <button id="external-btn" class="ib" title="外部で開く">↗</button>
+  <button id="bookmarks-btn" class="ib" title="ブックマーク">★</button>
+  <button id="history-btn" class="ib" title="履歴">🕘</button>
+  <button id="settings-btn" class="ib" title="設定">⚙</button>
+  <button id="panel-toggle" class="ptog">✦ ハヤト</button>
+ </div>
+ <div id="bookmark-bar"></div>
+ <div id="load-bar" aria-hidden="true"></div>
+ <div id="main">
+  <section id="content">
+   <div id="home-view" class="view"><div class="home">
+    <div id="clock-time">--:--</div><div id="clock-date"></div>
+    <form id="home-search-form" autocomplete="off">
+     <input id="home-search" placeholder="検索、またはURLを入力" aria-label="検索">
+     <button class="pri" type="submit">検索</button></form>
+    <div class="qa">
+     <button data-qa="chat">💬 ハヤトとチャット</button>
+     <button data-qa="palette">⌘ コマンド</button>
+     <button data-qa="settings">⚙ 設定</button>
+     <button id="install-btn" class="hidden">⬇ アプリを入れる</button>
+     <button id="ipad-install-btn" class="hidden">📱 iPadにアプリとして追加</button>
+    </div>
+    <h2>ショートカット</h2><div id="shortcut-grid"></div>
+    <h2>最近の履歴</h2><ul id="home-history" class="links"></ul>
+    <p class="foot">Hayato Browser v2.6.0 軽量版 — 検索もサイトもこの中で。</p>
+   </div></div>
+   <div id="web-view" class="view hidden">
+    <div id="proxy-bar" class="hidden"><span id="proxy-bar-label">🛰 プロキシ表示中</span>
+     <button id="proxy-reader" class="pri sm">📖 リーダー</button>
+     <button id="proxy-external" class="tb">外部で開く ↗</button>
+     <button id="proxy-off" class="tb">切る</button></div>
+    <div id="blocked-card" class="hidden"><div class="blocked">
+     <div class="bicon">🛡</div><h2 id="blocked-title">このサイトはそのまま表示できません</h2>
+     <p id="blocked-desc">プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。</p>
+     <div class="bacts">
+      <button id="blocked-proxy" class="pri">🛰 プロキシで開く</button>
+      <a id="blocked-desktop" class="pri hidden" href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">💻 Windows版で開く（全サイト対応）</a>
+      <button id="blocked-external" class="pri ghost">外部で開く ↗</button>
+      <button id="blocked-reader" class="pri ghost">📖 リーダーで読む</button>
+      <button id="blocked-search" class="pri ghost">🔍 検索で探す</button>
+     </div></div></div>
+    <div id="fail-card" class="hidden"><div class="blocked">
+     <div class="bicon">⚠</div><h2>ページを読み込めませんでした</h2>
+     <p id="fail-desc">サイト側の制限か、通信の問題かもしれません。</p>
+     <div class="bacts">
+      <button id="fail-retry" class="pri">⟳ もう一度試す</button>
+      <a class="pri ghost" href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">💻 Windows版で開く</a>
+      <button id="fail-external" class="pri ghost">外部で開く ↗</button>
+      <button id="fail-reader" class="pri ghost">📖 リーダーで読む</button>
+     </div></div></div>
+    <div id="find-bar" class="hidden"><input id="find-input" placeholder="ページ内を検索" aria-label="ページ内検索">
+     <span id="find-count"></span>
+     <button id="find-prev" class="ib sm" title="前へ">↑</button>
+     <button id="find-next" class="ib sm" title="次へ">↓</button>
+     <button id="find-close" class="ib sm" title="閉じる">✕</button></div>
+    <webview id="page-webview" class="hidden" partition="persist:hayato" allowpopups></webview>
+    <iframe id="page-frame" title="Webページ" loading="eager" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+   </div>
+   <div id="reader-view" class="view hidden">
+    <div class="rhead"><strong>📖 リーダー</strong><span id="reader-url"></span>
+     <button id="reader-summarize" class="pri sm">要約</button>
+     <button id="reader-copy" class="tb">コピー</button>
+     <button id="reader-external" class="tb">元ページ ↗</button>
+     <button id="reader-close" class="ib sm">✕</button></div>
+    <article id="reader-article"></article>
+   </div>
+  </section>
+  <div id="drawer" class="hidden">
+   <div class="dhead"><strong id="drawer-title">ブックマーク</strong>
+    <button id="drawer-close" class="ib sm">✕</button></div>
+   <input id="drawer-search" placeholder="検索…" aria-label="一覧を検索">
+   <div id="drawer-actions"></div><div id="drawer-list"></div>
+  </div>
+  <aside id="side-panel" aria-label="ハヤト">
+   <div class="phead"><strong>✦ ハヤト</strong><span id="panel-mode-badge" class="badge">ローカル処理</span>
+    <button id="panel-close" class="ib sm">✕</button></div>
+   <div class="ptabs"><button id="panel-tab-chat" class="ptab on">💬 チャット</button>
+    <button id="panel-tab-tools" class="ptab">🧰 ツール</button></div>
+   <div id="chat-pane">
+    <div id="chat-messages"></div>
+    <div class="cmeta"><span id="chat-mode-note">「ヘルプ」でできることを表示</span>
+     <button id="chat-clear" class="tb">履歴を消す</button></div>
+    <form id="chat-form" autocomplete="off">
+     <input id="chat-input" placeholder="例）東京の天気を検索して / 要約して" aria-label="メッセージ">
+     <button class="pri sm" type="submit">送信</button></form>
+   </div>
+   <div id="tools-pane" class="hidden">
+    <textarea id="assist-input" placeholder="問題・文章・式を貼り付け（例: 3x+5=20）" aria-label="入力"></textarea>
+    <div class="cmeta"><span id="assist-count">0文字</span>
+     <button id="assist-clear" class="tb">クリア</button>
+     <button id="assist-paste" class="tb">貼り付け</button></div>
+    <div class="agrid">
+     <button data-action="solve">🧮 問題を解く</button>
+     <button data-action="explain">📐 解き方</button>
+     <button data-action="continue">✍ 文章の続き</button>
+     <button data-action="polish">✨ 文章を整える</button>
+     <button data-action="summarize">📌 要約</button>
+     <button data-action="translate">🌐 翻訳メモ</button>
+     <button data-action="idea">💡 アイデア</button>
+     <button data-action="count">🔢 文字数</button>
+    </div>
+    <div class="calc">
+     <input id="unit-value" type="number" placeholder="数値"><select id="unit-from"></select><span>→</span>
+     <select id="unit-to"></select><button id="unit-convert" class="pri sm">変換</button>
+    </div>
+    <div class="calc">
+     <input id="pct-a" type="number" placeholder="A"><span>は</span>
+     <input id="pct-b" type="number" placeholder="B"><span>の何％？</span>
+     <button id="pct-calc" class="pri sm">計算</button>
+    </div>
+    <div class="aibox"><h4>AIに仕上げてもらう</h4>
+     <div class="calc"><select id="prompt-action">
+       <option value="solve">問題を解いて</option><option value="explain">解き方を説明して</option>
+       <option value="continue">文章の続きを書いて</option><option value="polish">文章を整えて</option>
+       <option value="summarize">要約して</option><option value="translate">翻訳して</option>
+       <option value="idea">アイデアを出して</option></select>
+      <button id="prompt-copy" class="pri sm">プロンプトをコピー</button></div>
+     <div class="calc wrap">
+      <button class="tb ai-open" data-ai="chatgpt">ChatGPT ↗</button>
+      <button class="tb ai-open" data-ai="claude">Claude ↗</button>
+      <button class="tb ai-open" data-ai="gemini">Gemini ↗</button>
+      <button class="tb ai-open" data-ai="monica">Monica ↗</button></div>
+     <button id="ai-run" class="pri wide hidden">✦ AIで実行</button>
+    </div>
+    <div class="cmeta"><strong>結果</strong><span id="result-label" class="badge"></span>
+     <button id="result-copy" class="tb">コピー</button>
+     <button id="result-to-input" class="tb">入力に戻す</button></div>
+    <div id="assist-result">ここに結果が表示されます。</div>
+   </div>
+  </aside>
+ </div>
+</div>
+
+<div id="settings-overlay" class="overlay hidden" role="dialog" aria-label="設定">
+ <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.6.0</span>
+  <button id="settings-close" class="ib">✕</button></div>
+ <div class="mbody">
+  <label class="field">表示<select id="set-theme">
+   <option value="dark">ダーク</option><option value="light">ライト</option>
+   <option value="auto">自動</option></select></label>
+  <label class="field">検索エンジン<select id="set-search-engine">
+   <option value="google">Google / Chrome風（結果もこの中で開く・推奨）</option>
+   <option value="bing">Bing（結果もこの中で開く）</option>
+   <option value="duckduckgo">DuckDuckGo（外部）</option>
+   <option value="yahoo">Yahoo! JAPAN（外部）</option></select></label>
+  <label class="field">ハヤトの位置<select id="set-panel-side">
+   <option value="right">右</option><option value="left">左</option></select></label>
+  <hr><h3>🛰 プロキシ（サイトをこの中で開く）</h3>
+  <p class="hint">初期設定で組み込み済みです。設定なしで、表示を拒否するサイトもこの中で開けます。</p>
+  <label class="field check"><input type="checkbox" id="set-proxy-enabled"> プロキシを使う</label>
+  <label class="field">自分のプロキシURL（空欄で組み込みを使用）
+   <input id="set-proxy-url" placeholder="https://〜.workers.dev" autocomplete="off" spellcheck="false"></label>
+  <div class="row"><button id="proxy-save" class="pri sm">保存</button>
+   <button id="proxy-test" class="tb">接続テスト</button>
+   <button id="proxy-setup-open" class="tb">自分のプロキシを作る</button></div>
+  <p id="proxy-status" class="hint"></p>
+  <hr><h3>🔑 AI API（任意）</h3>
+  <p class="hint">OpenAI互換APIのキーを入れるとチャット・ツールで本当に自動生成できます。キーはこの端末にのみ保存されます。</p>
+  <label class="field">APIキー<input type="password" id="set-api-key" placeholder="sk-…" autocomplete="off"></label>
+  <label class="field">エンドポイント<input id="set-api-endpoint" placeholder="https://api.openai.com/v1"></label>
+  <label class="field">モデル<input id="set-api-model" placeholder="gpt-4o-mini"></label>
+  <div class="row"><button id="api-save" class="pri sm">保存</button>
+   <button id="api-test" class="tb">接続テスト</button>
+   <button id="api-clear" class="tb danger">キーを削除</button></div>
+  <p id="api-status" class="hint"></p>
+  <hr><h3>💻 デスクトップ版 / 📱 iPad</h3>
+  <p class="hint" id="desktop-hint">Windows版は本物のブラウザとして動くため、ChatGPTなどプロキシを弾くサイトもそのまま開けます。iPadは「共有 → ホーム画面に追加」でアプリとして使えます。</p>
+  <div class="row wrap"><a class="pri sm" href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">Windows版を入手 ↗</a>
+   <button id="ipad-how-btn" class="tb">iPadへの入れ方</button></div>
+  <hr><h3>💾 データ</h3>
+  <div class="row wrap"><button id="export-data" class="pri sm">書き出し</button>
+   <label class="pri sm flabel">読み込み<input type="file" id="import-data" accept="application/json" hidden></label>
+   <button id="reset-all" class="tb danger">すべて初期化</button></div>
+  <p class="hint">データはこの端末にのみ保存されます。</p>
+ </div></div>
+</div>
+
+<div id="proxy-overlay" class="overlay hidden" role="dialog" aria-label="プロキシ設定">
+ <div class="modal"><div class="mhead"><strong>🛰 自分のプロキシに変える</strong>
+  <button id="proxy-close" class="ib">✕</button></div>
+ <div class="mbody">
+  <p>組み込みプロキシでそのまま使えます。自分専用にしたい場合だけ、無料のCloudflare Workersへ1回デプロイしてください。</p>
+  <ol class="steps">
+   <li><a class="pri sm" href="https://deploy.workers.cloudflare.com/?url=https://github.com/chat-app-acount/hayato-browser" target="_blank" rel="noopener">Cloudflareへデプロイ ↗</a>（無料アカウントが必要）</li>
+   <li>表示された <code>https://〜.workers.dev</code> のURLをコピー</li>
+   <li>下に貼って「接続テスト＋保存」</li>
+  </ol>
+  <label class="field">プロキシURL<input id="proxy-setup-url" placeholder="https://〜.workers.dev" autocomplete="off" spellcheck="false"></label>
+  <p id="proxy-setup-status" class="hint"></p>
+  <div class="row end"><button id="proxy-setup-cancel" class="tb">あとで</button>
+   <button id="proxy-setup-save" class="pri sm">接続テスト＋保存</button></div>
+ </div></div>
+</div>
+
+<div id="help-overlay" class="overlay hidden" role="dialog" aria-label="ヘルプ">
+ <div class="modal"><div class="mhead"><strong>ヘルプ</strong>
+  <button id="help-close" class="ib">✕</button></div>
+ <div class="mbody">
+  <table class="keys">
+   <tr><td>Ctrl+T</td><td>新しいタブ</td></tr>
+   <tr><td>Ctrl+W</td><td>タブを閉じる</td></tr>
+   <tr><td>Ctrl+L</td><td>アドレスバー</td></tr>
+   <tr><td>Ctrl+K</td><td>コマンド</td></tr>
+   <tr><td>Ctrl+D</td><td>ブックマーク</td></tr>
+   <tr><td>Ctrl+1〜9</td><td>タブ切替</td></tr>
+   <tr><td>Alt+←/→</td><td>戻る/進む</td></tr>
+   <tr><td>Ctrl+Tab</td><td>次のタブ</td></tr>
+   <tr><td>Ctrl+R</td><td>再読み込み</td></tr>
+   <tr><td>Ctrl+F</td><td>ページ内検索（デスクトップ版）</td></tr>
+  </table>
+  <p class="hint">検索とサイト表示はこの中で完結します。表示を拒否するサイトは組み込みプロキシ経由で自動表示します。ChatGPTなどプロキシ自体を弾くサイトは、Windows版（本物のブラウザとして動作）ならそのまま開けます。</p>
+  <h3>📱 iPadにアプリとして入れる</h3>
+  <ol class="steps"><li>Safariでこのページを開く</li><li>共有ボタン（□↑）を押す</li>
+  <li>「ホーム画面に追加」を選ぶ</li><li>ホーム画面のアイコンから全画面アプリとして起動</li></ol>
+  <p class="hint">AI自動生成は自分のAPIキーを設定したときだけ動きます。</p>
+ </div></div>
+</div>
+
+<div id="palette-overlay" class="overlay hidden" role="dialog" aria-label="コマンド">
+ <div class="palette"><input id="palette-input" placeholder="コマンド・検索・URL…" autocomplete="off">
+ <div id="palette-list"></div><div class="pfoot">↑↓ 選択 ・ Enter 実行 ・ Esc 閉じる</div></div>
+</div>
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body></html>

@@ -3,8 +3,9 @@
    使い方: GET /?url=<URLエンコードした対象URL>
            GET /health  -> "ok"
    埋め込み禁止ヘッダー（X-Frame-Options / CSP frame-ancestors）を外し、
-   ページ内のリンク・フォーム・リソースをプロキシ経由に書き換えることで、
-   どのサイトも Hayato Browser の中で開けるようにする。
+   ページ内のナビゲーション（リンク・フォーム）だけをプロキシ経由に書き換える。
+   CSS/JS/画像/フォント等の静的アセットは直接オリジンから読む（高速化のため
+   プロキシを経由させない）。httpアセットだけ混合コンテンツ回避でプロキシする。
    外部依存なし。Cloudflare Workers無料枠で動作。
    ============================================================ */
 
@@ -85,6 +86,21 @@ export function rewriteUrlValue(value, pageUrl, base) {
   }
 }
 
+/* 静的アセット用: 絶対URL化して直接オリジンから読む（プロキシ経由にしない）。
+   http:// アセットだけは混合コンテンツで止まるためプロキシ経由にする。 */
+export function directUrlValue(value, pageUrl, base) {
+  const v = decodeEntities(String(value || "")).trim();
+  if (!v || SKIP_SCHEMES.test(v)) return value;
+  try {
+    const abs = new URL(v, pageUrl);
+    if (abs.protocol === "https:") return abs.href;
+    if (abs.protocol === "http:") return base ? toProxyUrl(abs.href, base) : abs.href;
+    return value;
+  } catch {
+    return value;
+  }
+}
+
 export function rewriteSrcset(value, pageUrl, base) {
   const v = String(value || "");
   if (/data:/i.test(v)) return value; // data URI入りは壊さない
@@ -94,7 +110,7 @@ export function rewriteSrcset(value, pageUrl, base) {
       const seg = part.trim();
       if (!seg) return seg;
       const sp = seg.split(/\s+/);
-      sp[0] = rewriteUrlValue(sp[0], pageUrl, base);
+      sp[0] = directUrlValue(sp[0], pageUrl, base);
       return sp.join(" ");
     })
     .join(", ");
@@ -170,12 +186,27 @@ export function rewriteHtml(html, pageUrl, base) {
   out = out.replace(/<base\b[^>]*>/gi, "");
   out = out.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "");
 
-  // href / src / action / poster / data-src 属性
+  // ナビゲーション（a/area href・form action・iframe src）だけプロキシ経由。
+  // それ以外（link/script/img/source/video/audio/embed/input/track 等の
+  // href/src/poster/data-src）は絶対URL化して直接オリジンから読む。
+  const attrVal = (dq, sq, bare) => dq !== undefined ? dq : sq !== undefined ? sq : bare;
+  const setAttr = (tag, attr, val) =>
+    tag.replace(new RegExp("\\b" + attr + "\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)", "i"),
+      attr + '="' + String(val).replace(/"/g, "&quot;") + '"');
+  out = out.replace(/<(a|area|form|iframe)\b[^>]*>/gi, (tag, name) => {
+    const attr = name.toLowerCase() === "form" ? "action"
+      : name.toLowerCase() === "iframe" ? "src" : "href";
+    const m = tag.match(new RegExp("\\b" + attr + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i"));
+    if (!m) return tag;
+    return setAttr(tag, attr, rewriteUrlValue(attrVal(m[1], m[2], m[3]), pageUrl, base));
+  });
   out = out.replace(
-    /\b(href|src|action|poster|data-src)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    /\b(href|src|action|poster|data-src|data-srcset|imagesrcset)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi,
     (m, attr, _q, dq, sq, bare) => {
-      const val = dq !== undefined ? dq : sq !== undefined ? sq : bare;
-      const next = rewriteUrlValue(val, pageUrl, base);
+      const val = attrVal(dq, sq, bare);
+      const next = /srcset$/i.test(attr)
+        ? rewriteSrcset(val, pageUrl, base)
+        : directUrlValue(val, pageUrl, base);
       return `${attr}="${String(next).replace(/"/g, "&quot;")}"`;
     }
   );
@@ -189,9 +220,10 @@ export function rewriteHtml(html, pageUrl, base) {
     /\bsrcset\s*=\s*("([^"]*)"|'([^']*)')/gi,
     (m, _q, dq, sq) => `srcset="${rewriteSrcset(dq !== undefined ? dq : sq, pageUrl, base).replace(/"/g, "&quot;")}"`
   );
-  // <style>要素内の @import / url()
+  // <style>要素内の @import / url() は直接URL化。巨大なものは走査せず
+  // <base> による相対解決に任せる（性能優先）。
   if (/<style\b/i.test(out)) out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
-    (m, open, css, close) => open + rewriteCss(css, pageUrl, base) + close);
+    (m, open, css, close) => css.length > 100000 ? m : open + rewriteCss(css, pageUrl, base) + close);
   // meta refresh
   out = out.replace(
     /(<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["'][^"']*?url=)([^"'\s;]+)/gi,
@@ -206,13 +238,14 @@ export function rewriteHtml(html, pageUrl, base) {
   return out;
 }
 
+/* CSS内の url()/@import は絶対URL化して直接読む（CSS自体も直接取得が基本） */
 export function rewriteCss(css, pageUrl, base) {
   return String(css)
     .replace(/@import\s+(['"])([^'"]+)\1/gi, (m, q, u) =>
-      SKIP_SCHEMES.test(u.trim()) ? m : `@import "${rewriteUrlValue(u.trim(), pageUrl, base)}"`)
+      SKIP_SCHEMES.test(u.trim()) ? m : `@import "${directUrlValue(u.trim(), pageUrl, base)}"`)
     .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q, u) => {
     if (SKIP_SCHEMES.test(u.trim())) return m;
-    return `url("${rewriteUrlValue(u.trim(), pageUrl, base)}")`;
+    return `url("${directUrlValue(u.trim(), pageUrl, base)}")`;
   });
 }
 
@@ -312,13 +345,19 @@ export function streamRewriteHtml(response, pageUrl, base) {
     if (v != null) { const n = fn(v); if (n !== v) el.setAttribute(name, n); }
   } });
   const rwUrl = (v) => rewriteUrlValue(v, pageUrl, base);
-  attr("a[href],area[href],link[href]", "href", rwUrl);
-  attr("script[src],img[src],iframe[src],source[src],video[src],audio[src],embed[src],input[src],track[src]", "src", rwUrl);
+  const direct = (v) => directUrlValue(v, pageUrl, base);
+  // ナビゲーションだけプロキシ経由
+  attr("a[href],area[href]", "href", rwUrl);
+  attr("iframe[src]", "src", rwUrl);
   attr("form[action]", "action", rwUrl);
-  attr("video[poster],img[poster]", "poster", rwUrl);
-  attr("[data-src]", "data-src", rwUrl);
+  // 静的アセットは直接オリジンから（プロキシを経由させない＝高速化の核）
+  attr("link[href]", "href", direct);
+  attr("script[src],img[src],source[src],video[src],audio[src],embed[src],input[src],track[src]", "src", direct);
+  attr("video[poster],img[poster]", "poster", direct);
+  attr("[data-src]", "data-src", direct);
   attr("[srcset]", "srcset", (v) => rewriteSrcset(v, pageUrl, base));
   attr("[data-srcset]", "data-srcset", (v) => rewriteSrcset(v, pageUrl, base));
+  attr("[imagesrcset]", "imagesrcset", (v) => rewriteSrcset(v, pageUrl, base));
   attr("[style]", "style", (v) => rewriteCss(decodeEntities(v), pageUrl, base));
   rw.on("base", { element(el) { el.remove(); } });
   rw.on("meta[http-equiv]", { element(el) {
@@ -329,9 +368,11 @@ export function streamRewriteHtml(response, pageUrl, base) {
       el.setAttribute("content", c.replace(/url\s*=\s*([^;\s]+)/i, (m, u) => "url=" + rwUrl(u)));
     }
   } });
-  let styleBuf = "";
+  let styleBuf = "", styleHuge = false;
   rw.on("style", { text(chunk) {
+    if (styleHuge) return; // 巨大styleは素通し（相対URLは<base>で解決）
     styleBuf += chunk.text;
+    if (styleBuf.length > 100000) { styleHuge = true; chunk.replace(styleBuf, { html: true }); styleBuf = ""; return; }
     if (chunk.lastInTextNode) {
       if (styleBuf) chunk.replace(rewriteCss(styleBuf, pageUrl, base), { html: true });
       styleBuf = "";
@@ -678,11 +719,12 @@ async function handle(request) {
     outHeaders.set("Content-Type", "text/html; charset=utf-8");
     return new Response(rewriteHtml(html, finalUrl, base), { status: upstream.status, headers: outHeaders });
   }
-  if (type.includes("text/css") && request.method !== "HEAD") {
-    const css = await upstream.text();
+  if (type.includes("text/css")) {
+    // CSSは書き換えずストリーム素通し（url()はCSSのオリジン基準で自然に解決。
+    // 通常はアセット直接取得なのでここへ来るのはhttpアセット等のみ）
     const cc = cacheControlFor(finalUrl, type, upstream.headers.get("Cache-Control"));
     if (cc && upstream.ok && !outHeaders.has("set-cookie")) outHeaders.set("Cache-Control", cc);
-    return new Response(rewriteCss(css, finalUrl, base), { status: upstream.status, headers: outHeaders });
+    return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
   }
   if (request.method === "GET" && upstream.ok && upstream.status !== 206 &&
       !outHeaders.has("set-cookie")) {

@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.4.0 軽量版 */
+/* Hayato Browser v2.5.0 軽量版 */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -196,6 +196,7 @@ function loadPage(tab,url){const frame=$("#page-frame");
   else{startLoad();frame.src=src;}}}
 function navigate(tab,url,push=true){if(!tab||!url)return;
  tab.viewMode="web";
+ if(isEmbeddable(url))tab.forceProxy=false; // YouTube等は高速な埋め込み経路を優先
  if(push&&tab.url!==url){tab.history=tab.history.slice(0,tab.hIndex+1);tab.history.push(url);tab.hIndex++;}
  tab.url=url;state.activeTabId=tab.id;
  if(/^https?:/i.test(url)){state.history=[{url,title:titleOf(url),ts:Date.now()},

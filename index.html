@@ -2,17 +2,21 @@
 <html lang="ja"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Hayato Browser v2.3.1</title>
-<meta name="description" content="軽量ブラウザ風アプリ v2.3.1。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
+<title>Hayato Browser v2.4.0</title>
+<meta name="description" content="軽量ブラウザ風アプリ v2.4.0。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
 <meta name="theme-color" content="#10141c">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://hayato-browser.yui-rugby-1128.workers.dev">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
+<link rel="preconnect" href="https://www.google.com">
+<link rel="dns-prefetch" href="https://i.ytimg.com">
 <link rel="stylesheet" href="styles.css">
 </head><body>
 <div id="app">
  <div id="tabbar"><div id="tabs" role="tablist" aria-label="タブ"></div>
   <button id="new-tab-btn" class="ib" title="新しいタブ (Ctrl+T)">＋</button><span class="sp"></span>
-  <span class="badge">v2.3.1</span>
+  <span class="badge">v2.4.0</span>
   <button id="palette-btn" class="ib" title="コマンド (Ctrl+K)">⌘</button>
   <button id="help-btn" class="ib" title="ヘルプ">？</button></div>
  <div id="toolbar">
@@ -33,6 +37,7 @@
   <button id="panel-toggle" class="ptog">✦ ハヤト</button>
  </div>
  <div id="bookmark-bar"></div>
+ <div id="load-bar" aria-hidden="true"></div>
  <div id="main">
   <section id="content">
    <div id="home-view" class="view"><div class="home">
@@ -48,7 +53,7 @@
     </div>
     <h2>ショートカット</h2><div id="shortcut-grid"></div>
     <h2>最近の履歴</h2><ul id="home-history" class="links"></ul>
-    <p class="foot">Hayato Browser v2.3.1 軽量版 — 検索もサイトもこの中で。</p>
+    <p class="foot">Hayato Browser v2.4.0 軽量版 — 検索もサイトもこの中で。</p>
    </div></div>
    <div id="web-view" class="view hidden">
     <div id="proxy-bar" class="hidden"><span id="proxy-bar-label">🛰 プロキシ表示中</span>
@@ -64,7 +69,7 @@
       <button id="blocked-external" class="pri ghost">外部で開く ↗</button>
       <button id="blocked-search" class="pri ghost">🔍 検索で探す</button>
      </div></div></div>
-    <iframe id="page-frame" title="Webページ" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+    <iframe id="page-frame" title="Webページ" loading="eager" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
    </div>
    <div id="reader-view" class="view hidden">
     <div class="rhead"><strong>📖 リーダー</strong><span id="reader-url"></span>
@@ -142,7 +147,7 @@
 </div>
 
 <div id="settings-overlay" class="overlay hidden" role="dialog" aria-label="設定">
- <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.3.1</span>
+ <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.4.0</span>
   <button id="settings-close" class="ib">✕</button></div>
  <div class="mbody">
   <label class="field">表示<select id="set-theme">

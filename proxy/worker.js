@@ -105,7 +105,8 @@ export function injectionScript(base) {
   return `<script>(function(){
 var BASE=${JSON.stringify(base)};
 var CUR="";try{CUR=new URL(location.href).searchParams.get("url")||"";}catch(e){}
-try{if(CUR&&window.parent!==window)window.parent.postMessage({hayatoNav:CUR,title:document.title},"*");}catch(e){}
+function nav(){try{if(CUR&&window.parent!==window)window.parent.postMessage({hayatoNav:CUR,title:document.title},"*");}catch(e){}}
+nav();document.addEventListener("DOMContentLoaded",nav);
 function dest(u){try{var a=new URL(u,CUR||location.href);
   if(a.origin===location.origin&&a.searchParams.get("url"))return a.searchParams.get("url");
   var inner=a.searchParams.get("url");
@@ -162,13 +163,12 @@ try{
 export function rewriteHtml(html, pageUrl, base) {
   let out = String(html);
   if (out.length > 2500000) { // 巨大HTMLは軽量処理（base+クリック横取りのみ）
-    const bt = `<base href="${pageUrl.replace(/"/g, "&quot;")}">`;
-    out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (m) => m + bt) : bt + out;
-    const sc = injectionScript(base);
-    return /<\/body>/i.test(out) ? out.replace(/<\/body>/i, sc + "</body>") : out + sc;
+    const bt = `<base href="${pageUrl.replace(/"/g, "&quot;")}">` + injectionScript(base);
+    return /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (m) => m + bt) : bt + out;
   }
   // 既存の <base> は取り除き、対象ページ基準の base を入れる
   out = out.replace(/<base\b[^>]*>/gi, "");
+  out = out.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "");
 
   // href / src / action / poster / data-src 属性
   out = out.replace(
@@ -180,17 +180,17 @@ export function rewriteHtml(html, pageUrl, base) {
     }
   );
   // style属性内の url()
-  out = out.replace(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (m, _q, dq, sq) => {
+  if (/style\s*=/i.test(out)) out = out.replace(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (m, _q, dq, sq) => {
     const css = dq !== undefined ? dq : sq;
     return `style="${rewriteCss(decodeEntities(css), pageUrl, base).replace(/"/g, "&quot;")}"`;
   });
   // srcset 属性
-  out = out.replace(
+  if (/srcset\s*=/i.test(out)) out = out.replace(
     /\bsrcset\s*=\s*("([^"]*)"|'([^']*)')/gi,
     (m, _q, dq, sq) => `srcset="${rewriteSrcset(dq !== undefined ? dq : sq, pageUrl, base).replace(/"/g, "&quot;")}"`
   );
   // <style>要素内の @import / url()
-  out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+  if (/<style\b/i.test(out)) out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
     (m, open, css, close) => open + rewriteCss(css, pageUrl, base) + close);
   // meta refresh
   out = out.replace(
@@ -198,14 +198,11 @@ export function rewriteHtml(html, pageUrl, base) {
     (m, pre, u) => pre + rewriteUrlValue(u, pageUrl, base)
   );
 
-  // baseは属性書き換えの後に注入（書き換え対象にしない）
-  const baseTag = `<base href="${pageUrl.replace(/"/g, "&quot;")}">`;
-  if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, (m) => m + baseTag);
-  else out = baseTag + out;
-
-  const script = injectionScript(base);
-  if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, script + "</body>");
-  else out += script;
+  // base＋横取りスクリプトは属性書き換えの後に注入（書き換え対象にしない）。
+  // <head>直後に入れることで、本文の描画・クリックより先に有効になる。
+  const headInject = `<base href="${pageUrl.replace(/"/g, "&quot;")}">` + injectionScript(base);
+  if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, (m) => m + headInject);
+  else out = headInject + out;
   return out;
 }
 
@@ -247,6 +244,104 @@ export function cleanResponseHeaders(srcHeaders) {
   }
   for (const [k, v] of Object.entries(corsHeaders())) h.set(k, v);
   return h;
+}
+
+/* ============================================================
+   性能: YouTube高速経路 / HTMLRewriterストリーミング / キャッシュ
+   ============================================================ */
+/* YouTube動画URL -> 公式埋め込みプレイヤー（重いwatchページを経由しない） */
+export function youtubeVideoId(raw) {
+  try {
+    const u = new URL(raw), h = u.hostname.replace(/^www\./, "");
+    let id = "";
+    if (h === "youtu.be") id = u.pathname.split("/")[1] || "";
+    else if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"].includes(h)) {
+      if (u.pathname === "/watch") id = u.searchParams.get("v") || "";
+      else { const m = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?#]+)/); if (m) id = m[1]; }
+    }
+    return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : "";
+  } catch { return ""; }
+}
+export function youtubeEmbedUrl(raw) {
+  const id = youtubeVideoId(raw);
+  if (!id) return "";
+  let start = "";
+  try {
+    const t = new URL(raw).searchParams.get("t") || new URL(raw).searchParams.get("start") || "";
+    const m = String(t).match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+    if (m && (m[1] || m[2] || m[3])) {
+      const sec = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+      if (sec > 0) start = "&start=" + sec;
+    }
+  } catch {}
+  return "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=0&rel=0" + start;
+}
+/* プロキシ経由でwatch URLが来ても、1.5MBのページではなく軽量シェルを返す */
+export function youtubeShellHtml(targetUrl) {
+  const embed = youtubeEmbedUrl(targetUrl);
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1"><title>YouTube</title>` +
+    `<link rel="preconnect" href="https://www.youtube-nocookie.com">` +
+    `<style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%;display:block}</style>` +
+    `</head><body><iframe src="${embed}" title="YouTube" loading="eager" ` +
+    `allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>` +
+    `<script>try{if(window.parent!==window)window.parent.postMessage({hayatoNav:${JSON.stringify(String(targetUrl))},title:"YouTube"},"*");}catch(e){}<\/script>` +
+    `</body></html>`;
+}
+const STATIC_EXT = /\.(?:css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|mp4|webm|mp3|ogg|wasm|map)$/i;
+const HASHED_ASSET = /[.-][a-f0-9]{8,}\.[a-z0-9]+$/i;
+export function isStaticAsset(url, type) {
+  try { if (STATIC_EXT.test(new URL(url).pathname)) return true; } catch {}
+  return /(image\/|font\/|text\/css|javascript|application\/wasm|video\/|audio\/)/.test(String(type || ""));
+}
+export function cacheControlFor(url, type, upstreamCC) {
+  if (upstreamCC && /no-store|private/i.test(upstreamCC)) return null;
+  if (upstreamCC) return upstreamCC;
+  if (!isStaticAsset(url, type)) return null;
+  let path = ""; try { path = new URL(url).pathname; } catch {}
+  if (HASHED_ASSET.test(path)) return "public, max-age=31536000, immutable";
+  return "public, max-age=86400, stale-while-revalidate=604800";
+}
+/* HTMLRewriterでストリーミング書き換え（全文バッファ＋正規表現走査を回避）。
+   ローカルNode等で使えない環境ではnullを返し、正規表現経路へフォールバックする。 */
+export function streamRewriteHtml(response, pageUrl, base) {
+  if (typeof HTMLRewriter === "undefined") return null;
+  const rw = new HTMLRewriter();
+  const attr = (sel, name, fn) => rw.on(sel, { element(el) {
+    const v = el.getAttribute(name);
+    if (v != null) { const n = fn(v); if (n !== v) el.setAttribute(name, n); }
+  } });
+  const rwUrl = (v) => rewriteUrlValue(v, pageUrl, base);
+  attr("a[href],area[href],link[href]", "href", rwUrl);
+  attr("script[src],img[src],iframe[src],source[src],video[src],audio[src],embed[src],input[src],track[src]", "src", rwUrl);
+  attr("form[action]", "action", rwUrl);
+  attr("video[poster],img[poster]", "poster", rwUrl);
+  attr("[data-src]", "data-src", rwUrl);
+  attr("[srcset]", "srcset", (v) => rewriteSrcset(v, pageUrl, base));
+  attr("[data-srcset]", "data-srcset", (v) => rewriteSrcset(v, pageUrl, base));
+  attr("[style]", "style", (v) => rewriteCss(decodeEntities(v), pageUrl, base));
+  rw.on("base", { element(el) { el.remove(); } });
+  rw.on("meta[http-equiv]", { element(el) {
+    const he = (el.getAttribute("http-equiv") || "").toLowerCase();
+    if (he === "content-security-policy") el.remove();
+    else if (he === "refresh") {
+      const c = el.getAttribute("content") || "";
+      el.setAttribute("content", c.replace(/url\s*=\s*([^;\s]+)/i, (m, u) => "url=" + rwUrl(u)));
+    }
+  } });
+  let styleBuf = "";
+  rw.on("style", { text(chunk) {
+    styleBuf += chunk.text;
+    if (chunk.lastInTextNode) {
+      if (styleBuf) chunk.replace(rewriteCss(styleBuf, pageUrl, base), { html: true });
+      styleBuf = "";
+    } else chunk.remove();
+  } });
+  let headSeen = false;
+  const inject = `<base href="${pageUrl.replace(/"/g, "&quot;")}">` + injectionScript(base);
+  rw.on("head", { element(el) { headSeen = true; el.prepend(inject, { html: true }); } });
+  rw.onDocument({ end(end) { if (!headSeen) end.append(inject, { html: true }); } });
+  return rw.transform(response);
 }
 
 /* ============================================================
@@ -523,6 +618,14 @@ async function handle(request) {
   const { url: target, error } = validateTarget(reqUrl.searchParams.get("url"));
   if (error) return textResponse(error, 400);
 
+  // YouTube動画は公式埋め込みプレイヤーの軽量シェルで即表示（raw=1で従来経路）
+  if (request.method === "GET" && reqUrl.searchParams.get("raw") !== "1" &&
+      (request.headers.get("Accept") || "").includes("text/html") && youtubeEmbedUrl(target.href)) {
+    return new Response(youtubeShellHtml(target.href), { status: 200,
+      headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=3600" }) });
+  }
+
   const headers = new Headers();
   headers.set("User-Agent", BROWSER_UA);
   headers.set("Accept", request.headers.get("Accept") || "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8");
@@ -532,8 +635,22 @@ async function handle(request) {
   const contentType = request.headers.get("Content-Type");
   if (contentType) headers.set("Content-Type", contentType);
   headers.set("Referer", target.origin + "/");
+  // 動画等の部分取得・再検証をそのまま通す（重いメディアで効く）
+  for (const name of ["Range", "If-None-Match", "If-Modified-Since"]) {
+    const v = request.headers.get(name);
+    if (v) headers.set(name, v);
+  }
+  const staticPath = STATIC_EXT.test(target.pathname);
+  const acceptEncoding = request.headers.get("Accept-Encoding");
+  if (acceptEncoding && staticPath && !headers.has("Range"))
+    headers.set("Accept-Encoding", acceptEncoding);
 
   const init = { method: request.method, headers, redirect: "follow" };
+  if (request.method === "GET" && staticPath) {
+    // 静的アセットはCloudflareエッジにキャッシュさせ、2回目以降を高速化
+    init.cf = { cacheEverything: true, cacheTtl: 86400,
+      cacheTtlByStatus: { "200-299": 86400, "301-308": 3600, "404": 60, "500-599": 0 } };
+  }
   if (request.method !== "GET" && request.method !== "HEAD") {
     init.body = await request.arrayBuffer();
   }
@@ -550,18 +667,28 @@ async function handle(request) {
   const type = (upstream.headers.get("Content-Type") || "").toLowerCase();
   const base = proxyBase(request.url);
 
-  if (type.includes("text/html")) {
+  if (upstream.status === 304)
+    return new Response(null, { status: 304, headers: outHeaders });
+  if (type.includes("text/html") && request.method !== "HEAD") {
+    // ストリーミング書き換えが使えれば、全文を待たずに先頭から流す
+    const streamed = streamRewriteHtml(
+      new Response(upstream.body, { status: upstream.status, headers: outHeaders }), finalUrl, base);
+    if (streamed) return streamed;
     const html = await upstream.text();
     outHeaders.set("Content-Type", "text/html; charset=utf-8");
     return new Response(rewriteHtml(html, finalUrl, base), { status: upstream.status, headers: outHeaders });
   }
-  if (type.includes("text/css")) {
+  if (type.includes("text/css") && request.method !== "HEAD") {
     const css = await upstream.text();
+    const cc = cacheControlFor(finalUrl, type, upstream.headers.get("Cache-Control"));
+    if (cc && upstream.ok && !outHeaders.has("set-cookie")) outHeaders.set("Cache-Control", cc);
     return new Response(rewriteCss(css, finalUrl, base), { status: upstream.status, headers: outHeaders });
   }
-  if (request.method === "GET" && upstream.ok && !outHeaders.has("set-cookie") &&
-      /(image\/|font\/|text\/css|javascript|application\/wasm)/.test(type))
-    outHeaders.set("Cache-Control", "public, max-age=86400");
+  if (request.method === "GET" && upstream.ok && upstream.status !== 206 &&
+      !outHeaders.has("set-cookie")) {
+    const cc = cacheControlFor(finalUrl, type, upstream.headers.get("Cache-Control"));
+    if (cc) outHeaders.set("Cache-Control", cc);
+  }
   return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
 }
 

@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.5.0 軽量版 */
+/* Hayato Browser v2.5.1 軽量版 */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -68,6 +68,13 @@ function youtubeEmbedUrl(url){const id=youtubeVideoId(url);if(!id)return"";
    if(sec>0)start="&start="+sec;}}catch{}
  return"https://www.youtube-nocookie.com/embed/"+id+"?autoplay=0&rel=0"+start;}
 const isEmbeddable=url=>{const e=embedUrl(url);return e&&e!==url;};
+/* YouTubeホーム/検索/チャンネルはWorkerの軽量フィードで表示する */
+function youtubeBrowseUrl(url){try{const u=new URL(url),h=u.hostname.replace(/^www\./,"");
+ if(!["youtube.com","m.youtube.com"].includes(h)||youtubeVideoId(url))return false;
+ const p=u.pathname.replace(/\/+$/,"")||"/";
+ return p==="/"||p==="/results"||/^\/feed\/(trending|explore|subscriptions|library|history)$/.test(p)
+  ||/^\/(@[\w.-]+|channel\/[\w-]+|c\/[\w.-]+|user\/[\w.-]+)(\/(videos|streams|shorts|playlists|community))?$/.test(p);
+ }catch{return false;}}
 function embedUrl(url){const yt=youtubeEmbedUrl(url);if(yt)return yt;
  try{const u=new URL(url),h=u.hostname.replace(/^www\./,"");
  if(h==="google.com"&&u.pathname.startsWith("/maps")){
@@ -125,14 +132,14 @@ window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=$(
  if(typeof d.hayatoNavigate==="string"){try{const u=new URL(d.hayatoNavigate);
    if(!/^https?:$/.test(u.protocol))return;
    const wasProxied=(frame.dataset.cur||"").startsWith(proxyBase()||"\0");
-   const keepProxy=!isEmbeddable(u.href)&&(wasProxied||likelyBlocked(u.href));
+   const keepProxy=!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)&&(wasProxied||likelyBlocked(u.href));
    if(d.newTab){const nt=newTab(u.href);nt.forceProxy=keepProxy;nt.proxyOff=false;save();showTab(nt);}
    else{const t=activeTab();if(!t)return;t.forceProxy=keepProxy;t.proxyOff=false;navigate(t,u.href);}
   }catch(_){}return;}
  if(typeof d.hayatoNav!=="string")return;const t=activeTab();if(!t||t.viewMode!=="web")return;
  try{const u=new URL(d.hayatoNav);if(!/^https?:$/.test(u.protocol))return;
   const wasProxied=(frame.dataset.cur||"").startsWith(proxyBase()||"\0")||!!searchQueryOf(t.url);
-  if(wasProxied&&!searchQueryOf(u.href)&&!isEmbeddable(u.href)){t.forceProxy=true;t.proxyOff=false;}
+  if(wasProxied&&!searchQueryOf(u.href)&&!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)){t.forceProxy=true;t.proxyOff=false;}
   endLoad();
   if(t.url!==u.href){t.url=u.href;
    if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}
@@ -155,7 +162,7 @@ function renderTabs(){const w=$("#tabs");w.innerHTML="";
    else{state.activeTabId=t.id;save();renderTabs();showTab(t);}};
   el.onauxclick=e=>{if(e.button===1)closeTab(t.id);};
   w.appendChild(el);}}
-function showTab(tab){if(!tab)return;const url=tab.url;
+function showTab(tab){if(!tab)return;hideSuggest();const url=tab.url;
  $("#address-bar").value=url==="about:home"?"":url;$("#address-bar").placeholder="URLを入力、または"+(ENGINES[state.settings.searchEngine]?.name||"")+"で検索 (Ctrl+L)";
  $("#back-btn").disabled=tab.hIndex<=0;$("#forward-btn").disabled=tab.hIndex>=tab.history.length-1;
  updateStar();
@@ -173,10 +180,12 @@ function searchQueryOf(url){try{const u=new URL(url),h=u.hostname.replace(/^www\
 function frameSrcFor(tab,url){const blocked=likelyBlocked(url),q=searchQueryOf(url);
  const emb=embedUrl(url),useEmbed=emb!==url&&!tab.forceProxy;
  const useSearch=!useEmbed&&q!==null&&!!proxyBase()&&!tab.proxyOff;
- const useP=!useEmbed&&(useSearch||shouldProxy(tab,url));
+ const useYt=!useEmbed&&!useSearch&&youtubeBrowseUrl(url)&&!!proxyBase()&&!tab.proxyOff;
+ const useP=!useEmbed&&(useSearch||useYt||shouldProxy(tab,url));
  const src=useEmbed?emb:useSearch?proxyBase()+"/search?q="+encodeURIComponent(q)
+  :useYt?proxyBase()+"/youtube?url="+encodeURIComponent(url)
   :useP?proxyUrlFor(url):emb;
- return{src,blocked,useP,useSearch,useEmbed};}
+ return{src,blocked,useP,useSearch,useEmbed,useYt};}
 /* 読み込みプログレスバー（重いページでも反応を即返す） */
 let loadTimer=null;
 function startLoad(){const b=$("#load-bar");if(!b)return;
@@ -186,17 +195,18 @@ function endLoad(){const b=$("#load-bar");if(!b||!b.classList.contains("on"))ret
  clearTimeout(loadTimer);b.classList.add("done");
  setTimeout(()=>b.classList.remove("on","done"),250);}
 function loadPage(tab,url){const frame=$("#page-frame");
- const{src,blocked,useP,useSearch,useEmbed}=frameSrcFor(tab,url);
+ const{src,blocked,useP,useSearch,useEmbed,useYt}=frameSrcFor(tab,url);
  $("#blocked-card").classList.toggle("hidden",!(blocked&&!useP&&!useEmbed));
  frame.classList.toggle("hidden",blocked&&!useP&&!useEmbed);
  $("#proxy-bar").classList.toggle("hidden",!useP);
- $("#proxy-bar-label").textContent=useSearch?"🔎 検索結果 — サイトを押すとこの中で開きます":"🛰 プロキシ表示中";
+ $("#proxy-bar-label").textContent=useYt?"▶ YouTube — 動画を押すとこの中で再生":useSearch?"🔎 検索結果 — サイトを押すとこの中で開きます":"🛰 プロキシ表示中";
  if(frame.dataset.cur!==src){frame.dataset.cur=src;
   if(blocked&&!useP&&!useEmbed){frame.src="about:blank";endLoad();}
   else{startLoad();frame.src=src;}}}
 function navigate(tab,url,push=true){if(!tab||!url)return;
+ hideSuggest();
  tab.viewMode="web";
- if(isEmbeddable(url))tab.forceProxy=false; // YouTube等は高速な埋め込み経路を優先
+ if(isEmbeddable(url)||youtubeBrowseUrl(url))tab.forceProxy=false; // YouTube等は高速経路を優先
  if(push&&tab.url!==url){tab.history=tab.history.slice(0,tab.hIndex+1);tab.history.push(url);tab.hIndex++;}
  tab.url=url;state.activeTabId=tab.id;
  if(/^https?:/i.test(url)){state.history=[{url,title:titleOf(url),ts:Date.now()},
@@ -525,8 +535,8 @@ function openPalette(){$("#palette-overlay").classList.remove("hidden");
  setTimeout(()=>$("#palette-input").focus(),40);}
 const closePalette=()=>$("#palette-overlay").classList.add("hidden");
 /* アドレス候補 */
-let sugItems=[],sugIdx=-1,sugTimer=null;
-function hideSuggest(){$("#address-suggest").classList.add("hidden");sugItems=[];sugIdx=-1;}
+let sugItems=[],sugIdx=-1,sugTimer=null,sugSeq=0;
+function hideSuggest(){sugSeq++;clearTimeout(sugTimer);const w=$("#address-suggest");if(w)w.classList.add("hidden");sugItems=[];sugIdx=-1;}
 function renderSuggest(){const w=$("#address-suggest");
  if(!sugItems.length){hideSuggest();return;}
  w.innerHTML="";w.classList.remove("hidden");
@@ -541,11 +551,11 @@ function updateSuggest(){const q=$("#address-bar").value.trim();
   .slice(0,5).map(x=>({label:x.title||x.url,sub:x.url,fn:()=>navigate(activeTab(),x.url)}));
  sugItems=[{label:`「${q}」を検索`,sub:engine().name,fn:()=>openSearch(q)},...local];
  sugIdx=-1;renderSuggest();
- clearTimeout(sugTimer);
+ clearTimeout(sugTimer);const seq=++sugSeq;
  sugTimer=setTimeout(async()=>{try{
    const r=await fetch("https://ja.wikipedia.org/w/api.php?action=opensearch&limit=4&namespace=0&format=json&origin=*&search="+encodeURIComponent(q));
    const d=await r.json();
-   if($("#address-bar").value.trim()!==q)return;
+   if(seq!==sugSeq||$("#address-bar").value.trim()!==q)return;
    const wiki=(d[1]||[]).map((t,i)=>({label:t,sub:"Wikipedia",fn:()=>navigate(activeTab(),d[3][i])}));
    sugItems=[sugItems[0],...local,...wiki].slice(0,9);renderSuggest();
   }catch{}},350);}
@@ -603,7 +613,8 @@ function bindEvents(){
  $("#home-btn").onclick=goHome;
  $("#address-form").onsubmit=e=>{e.preventDefault();hideSuggest();
   handleInput($("#address-bar").value,{external:e.ctrlKey||e.metaKey});};
- $("#address-bar").addEventListener("input",()=>{clearTimeout(sugTimer);sugTimer=setTimeout(updateSuggest,120);});
+ $("#address-bar").addEventListener("input",()=>{clearTimeout(sugTimer);const seq=++sugSeq;
+  sugTimer=setTimeout(()=>{if(seq===sugSeq&&document.activeElement===$("#address-bar"))updateSuggest();},120);});
  $("#address-bar").addEventListener("keydown",e=>{
   if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();
    sugIdx=Math.max(-1,Math.min(sugItems.length-1,sugIdx+(e.key==="ArrowDown"?1:-1)));renderSuggest();}

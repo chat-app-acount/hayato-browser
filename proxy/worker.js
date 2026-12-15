@@ -321,6 +321,217 @@ export function youtubeShellHtml(targetUrl) {
     `<script>try{if(window.parent!==window)window.parent.postMessage({hayatoNav:${JSON.stringify(String(targetUrl))},title:"YouTube"},"*");}catch(e){}<\/script>` +
     `</body></html>`;
 }
+/* YouTubeホーム/検索/チャンネルは重いWebアプリをプロキシせず、
+   サーバー側でytInitialDataを解析し、軽量グリッドで描画する。
+   動画クリックはwatch URLへ遷移し、アプリ側の埋め込み高速経路で再生する。 */
+export function youtubeBrowseKind(raw) {
+  try {
+    const u = new URL(raw), h = u.hostname.replace(/^www\./, "");
+    if (!["youtube.com", "m.youtube.com"].includes(h)) return null;
+    if (youtubeVideoId(raw)) return null;
+    const p = u.pathname.replace(/\/+$/, "") || "/";
+    if (p === "/") return { kind: "home", url: "https://www.youtube.com/" };
+    if (/^\/feed\/(trending|explore|subscriptions|library|history)$/.test(p))
+      return { kind: "trending", url: "https://www.youtube.com" + p };
+    if (p === "/results") {
+      const q = u.searchParams.get("search_query") || "";
+      return { kind: "results", query: q,
+        url: "https://www.youtube.com/results?search_query=" + encodeURIComponent(q) };
+    }
+    if (/^\/(@[\w.-]+|channel\/[\w-]+|c\/[\w.-]+|user\/[\w.-]+)(\/(videos|streams|shorts|playlists|community))?$/.test(p))
+      return { kind: "channel", url: "https://www.youtube.com" + p };
+    return null;
+  } catch { return null; }
+}
+function ytText(o) {
+  if (!o || typeof o !== "object") return "";
+  if (typeof o.simpleText === "string") return o.simpleText;
+  if (typeof o.content === "string") return o.content;
+  if (Array.isArray(o.runs)) return o.runs.map((r) => r.text || "").join("");
+  return "";
+}
+/* ytInitialDataのJSONを文字列内の括弧を数えて正確に切り出す */
+export function extractYtInitialData(html) {
+  const s = String(html || "");
+  const at = s.indexOf("ytInitialData");
+  if (at < 0) return null;
+  const start = s.indexOf("{", at);
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) {
+      try { return JSON.parse(s.slice(start, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
+}
+export function parseYoutubeItems(data) {
+  const root = typeof data === "string" ? extractYtInitialData(data) : data;
+  const out = [], seen = new Set();
+  const push = (it) => {
+    if (!it || !/^[A-Za-z0-9_-]{6,20}$/.test(it.id || "") || !it.title || seen.has(it.id)) return;
+    seen.add(it.id);
+    out.push({ id: it.id, title: String(it.title).slice(0, 160),
+      channel: String(it.channel || "").slice(0, 80),
+      duration: String(it.duration || "").slice(0, 12),
+      views: String(it.views || "").slice(0, 40),
+      thumb: /^https:\/\/i\.ytimg\.com\//.test(it.thumb || "")
+        ? it.thumb : "https://i.ytimg.com/vi/" + it.id + "/mqdefault.jpg" });
+  };
+  const walk = (o) => {
+    if (!o || typeof o !== "object" || out.length >= 24) return;
+    if (Array.isArray(o)) { for (const x of o) walk(x); return; }
+    for (const [k, v] of Object.entries(o)) {
+      if (["videoRenderer", "compactVideoRenderer", "gridVideoRenderer"].includes(k) && v && typeof v === "object") {
+        const thumbs = v.thumbnail?.thumbnails || [];
+        push({ id: v.videoId, title: ytText(v.title),
+          channel: ytText(v.ownerText || v.longBylineText || v.shortBylineText),
+          duration: ytText(v.lengthText),
+          views: ytText(v.viewCountText || v.shortViewCountText),
+          thumb: thumbs.length ? thumbs[thumbs.length - 1].url : "" });
+      } else if (k === "lockupViewModel" && v && typeof v === "object" &&
+                 (!v.contentType || /VIDEO/.test(v.contentType))) {
+        const md = v.metadata?.lockupMetadataViewModel || {};
+        const rows = md.metadata?.contentMetadataViewModel?.metadataRows || [];
+        const parts = rows.flatMap((r) => (r.metadataParts || [])
+          .map((p) => ytText(p.text) || p.accessibilityLabel || "")).filter(Boolean);
+        const srcs = v.contentImage?.thumbnailViewModel?.image?.sources || [];
+        let duration = "";
+        const findBadge = (x) => {
+          if (!x || typeof x !== "object" || duration) return;
+          if (typeof x.text === "string" && /^\d+:\d{2}(:\d{2})?$/.test(x.text)) { duration = x.text; return; }
+          for (const y of Object.values(x)) findBadge(y);
+        };
+        findBadge(v.contentImage?.thumbnailViewModel?.overlays);
+        push({ id: v.contentId, title: ytText(md.title),
+          channel: "", duration, views: parts.join(" · "),
+          thumb: srcs.length ? srcs[0].url : "" });
+      } else walk(v);
+      if (out.length >= 24) return;
+    }
+  };
+  walk(root);
+  return out;
+}
+async function fetchYoutubeHtml(url, fetchFn) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+  try {
+    const r = await (fetchFn || fetch)(url, { signal: c.signal, redirect: "follow",
+      headers: { "User-Agent": BROWSER_UA, "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+        Accept: "text/html,application/xhtml+xml",
+        Cookie: "SOCS=CAI; CONSENT=YES+1; PREF=hl=ja&gl=JP" } });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.text();
+  } finally { clearTimeout(t); }
+}
+const ytWithLocale = (url, hl) => url + (url.includes("?") ? "&" : "?") +
+  "hl=" + (hl || "ja") + "&gl=JP";
+export async function fetchYoutubeItems(target, fetchFn) {
+  const info = youtubeBrowseKind(target);
+  if (!info) return { items: [], source: "" };
+  const popular = "https://www.youtube.com/results?search_query=" +
+    encodeURIComponent("人気") + "&sp=CAMSAhAB";
+  const mUrl = info.url.replace("https://www.youtube.com", "https://m.youtube.com");
+  const attempts = info.kind === "home" || info.kind === "trending"
+    ? [[info.url, "youtube"], [popular, "popular"], [mUrl, "mobile"]]
+    : [[info.url, "youtube"], [mUrl, "mobile"]];
+  let best = { items: [], source: "" };
+  for (const [url, source] of attempts) {
+    try {
+      const items = parseYoutubeItems(await fetchYoutubeHtml(ytWithLocale(url), fetchFn));
+      if (items.length > best.items.length) best = { items, source };
+      if (items.length >= 3) return best;
+    } catch {}
+  }
+  // 英語ロケールで最後の試行（同意画面回避）
+  try {
+    const items = parseYoutubeItems(await fetchYoutubeHtml(ytWithLocale(info.url, "en"), fetchFn));
+    if (items.length > best.items.length) best = { items, source: "youtube-en" };
+  } catch {}
+  return best;
+}
+export function renderYoutubePage(targetUrl, items, origin) {
+  const info = youtubeBrowseKind(targetUrl) || { kind: "home", url: "https://www.youtube.com/" };
+  const q = info.kind === "results" ? (info.query || "") : "";
+  const heading = info.kind === "results" ? `「${q}」の検索結果`
+    : info.kind === "channel" ? "チャンネルの動画"
+    : info.kind === "trending" ? "急上昇" : "おすすめ・人気の動画";
+  const cats = ["音楽", "ゲーム", "プロスピ", "ニュース", "スポーツ", "アニメ", "料理", "旅行"];
+  const chips = cats.map((c) => {
+    const dest = "https://www.youtube.com/results?search_query=" + encodeURIComponent(c);
+    return `<a class="chip" data-nav="${escapeHtml(dest)}" href="${escapeHtml(origin)}/youtube?url=${encodeURIComponent(dest)}">${escapeHtml(c)}</a>`;
+  }).join("");
+  const cards = (items || []).map((v) => {
+    const watch = "https://www.youtube.com/watch?v=" + v.id;
+    const meta = [v.channel, v.views].filter(Boolean).join(" · ");
+    return `<a class="card" data-nav="${escapeHtml(watch)}" href="${escapeHtml(origin)}/?url=${encodeURIComponent(watch)}">` +
+      `<span class="th"><img src="${escapeHtml(v.thumb)}" alt="" loading="lazy" decoding="async">` +
+      (v.duration ? `<span class="dur">${escapeHtml(v.duration)}</span>` : "") + `</span>` +
+      `<span class="ttl">${escapeHtml(v.title)}</span>` +
+      (meta ? `<span class="meta">${escapeHtml(meta)}</span>` : "") + `</a>`;
+  }).join("\n");
+  const body = cards ||
+    `<div class="empty"><h2>動画を取得できませんでした</h2>` +
+    `<p>YouTube側の確認画面などで一時的に取得できません。カテゴリから探すか、少し待って再読み込みしてください。</p></div>`;
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>YouTube</title><link rel="preconnect" href="https://i.ytimg.com"><style>` +
+    `*{box-sizing:border-box}body{margin:0;background:#0f0f0f;color:#f1f1f1;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}` +
+    `header{position:sticky;top:0;background:#0f0f0f;padding:10px 14px;display:flex;gap:12px;align-items:center;z-index:2}` +
+    `.logo{font-weight:700;font-size:18px;white-space:nowrap}.logo b{color:#f03}` +
+    `form{flex:1;display:flex;max-width:640px;margin:0 auto}` +
+    `input{flex:1;min-width:0;font-size:16px;padding:10px 16px;border:1px solid #303030;border-right:0;border-radius:20px 0 0 20px;background:#121212;color:#f1f1f1;outline:none}` +
+    `input:focus{border-color:#1c62b9}button{padding:0 22px;border:1px solid #303030;border-radius:0 20px 20px 0;background:#222;color:#f1f1f1;cursor:pointer;font-size:15px}` +
+    `.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 14px 10px;scrollbar-width:none}` +
+    `.chip{flex:none;padding:7px 14px;border-radius:8px;background:#272727;color:#f1f1f1;text-decoration:none;font-size:14px}` +
+    `h1{font-size:17px;margin:8px 14px 12px}` +
+    `.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:20px 14px;padding:0 14px 36px}` +
+    `.card{color:inherit;text-decoration:none;display:block}.th{position:relative;display:block;border-radius:12px;overflow:hidden;background:#222;aspect-ratio:16/9}` +
+    `.th img{width:100%;height:100%;object-fit:cover;display:block}` +
+    `.dur{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.8);padding:2px 6px;border-radius:5px;font-size:12px}` +
+    `.ttl{display:block;font-size:15px;font-weight:600;line-height:1.4;margin:9px 2px 3px}` +
+    `.meta{display:block;font-size:13px;color:#aaa;margin:0 2px}` +
+    `.empty{padding:24px 16px;color:#ccc}.empty h2{color:#f1f1f1}` +
+    `@media(max-width:560px){.grid{grid-template-columns:1fr 1fr;gap:16px 10px}.ttl{font-size:13px}.logo{font-size:15px}}` +
+    `</style></head><body><header><span class="logo"><b>▶</b> YouTube</span>` +
+    `<form id="ytf"><input name="q" value="${escapeHtml(q)}" placeholder="YouTubeを検索" autocomplete="off" aria-label="YouTubeを検索">` +
+    `<button type="submit">検索</button></form></header>` +
+    `<nav class="chips">${chips}</nav><h1>${escapeHtml(heading)}</h1>` +
+    `<main class="grid">${body}</main>` +
+    `<script>(function(){var TARGET=${JSON.stringify(info.url)};` +
+    `try{if(window.parent!==window)window.parent.postMessage({hayatoNav:TARGET,title:"YouTube"},"*");}catch(e){}` +
+    `document.getElementById("ytf").addEventListener("submit",function(e){e.preventDefault();` +
+    `var q=this.q.value.trim();if(!q)return;` +
+    `var d="https://www.youtube.com/results?search_query="+encodeURIComponent(q);` +
+    `if(window.parent!==window)window.parent.postMessage({hayatoNavigate:d},"*");` +
+    `else location.href="/youtube?url="+encodeURIComponent(d);});` +
+    `document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[data-nav]");` +
+    `if(!a||window.parent===window)return;e.preventDefault();` +
+    `window.parent.postMessage({hayatoNavigate:a.getAttribute("data-nav"),` +
+    `newTab:!!(e.ctrlKey||e.metaKey||e.shiftKey)},"*");},true);})();<\/script>` +
+    `</body></html>`;
+}
+async function handleYoutube(reqUrl) {
+  let target = reqUrl.searchParams.get("url") || "";
+  const q = (reqUrl.searchParams.get("q") || "").trim().slice(0, 200);
+  if (!target && q)
+    target = "https://www.youtube.com/results?search_query=" + encodeURIComponent(q);
+  if (!target) target = "https://www.youtube.com/";
+  const info = youtubeBrowseKind(target);
+  if (!info) return textResponse("YouTubeのホーム／検索／チャンネルURLを指定してください", 400);
+  const found = await fetchYoutubeItems(info.url).catch(() => ({ items: [] }));
+  return new Response(renderYoutubePage(info.url, found.items, reqUrl.origin), {
+    status: 200,
+    headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": found.items.length >= 3 ? "private, max-age=300" : "no-store" }) });
+}
 const STATIC_EXT = /\.(?:css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|mp4|webm|mp3|ogg|wasm|map)$/i;
 const HASHED_ASSET = /[.-][a-f0-9]{8,}\.[a-z0-9]+$/i;
 export function isStaticAsset(url, type) {
@@ -654,11 +865,20 @@ async function handle(request) {
   const reqUrl = new URL(request.url);
   if (reqUrl.pathname === "/health") return textResponse("ok");
   if (reqUrl.pathname === "/search") return handleSearch(reqUrl);
+  if (reqUrl.pathname === "/youtube") return handleYoutube(reqUrl);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });
 
   const { url: target, error } = validateTarget(reqUrl.searchParams.get("url"));
   if (error) return textResponse(error, 400);
 
+  // YouTubeホーム/検索/チャンネルは軽量フィードで表示（raw=1で従来経路）
+  if (request.method === "GET" && reqUrl.searchParams.get("raw") !== "1" &&
+      (request.headers.get("Accept") || "").includes("text/html") && youtubeBrowseKind(target.href)) {
+    const found = await fetchYoutubeItems(target.href).catch(() => ({ items: [] }));
+    return new Response(renderYoutubePage(target.href, found.items, reqUrl.origin), { status: 200,
+      headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": found.items.length >= 3 ? "private, max-age=300" : "no-store" }) });
+  }
   // YouTube動画は公式埋め込みプレイヤーの軽量シェルで即表示（raw=1で従来経路）
   if (request.method === "GET" && reqUrl.searchParams.get("raw") !== "1" &&
       (request.headers.get("Accept") || "").includes("text/html") && youtubeEmbedUrl(target.href)) {

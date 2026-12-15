@@ -1,4 +1,4 @@
-# Hayato Browser v2.6.0 🌐✦
+# Hayato Browser v2.6.1 🌐✦
 
 検索もサイトもこの中で完結する、軽量ブラウザです。
 **Windows版・iPad版は本物のブラウザとして直接接続**するので、
@@ -9,9 +9,10 @@ ChatGPTなどプロキシを弾くサイトもそのまま開けます。
 ## 入手方法
 
 ### 💻 Windows版（推奨・全サイト対応）
-[Releases](https://github.com/chat-app-acount/hayato-browser/releases) から
-`HayatoBrowser-2.6.0-Windows-x64.exe`（インストーラー）または
-`HayatoBrowser-2.6.0-Windows-Portable.exe`（インストール不要）をダウンロードしてください。
+Web版ホーム画面の「💻 Windows版をダウンロード」ボタン、または
+[直接ダウンロード](https://github.com/chat-app-acount/hayato-browser/releases/latest/download/HayatoBrowser-2.6.0-Windows-Portable.zip)（約111MB）から入手できます。
+zipを解凍して中の `Hayato Browser.exe` を実行してください（インストール不要）。
+うまくいかないときは [Releases](https://github.com/chat-app-acount/hayato-browser/releases) を確認してください。
 
 - 本物のChromiumで直接接続します。ログインも保持されます
 - 未署名のため、初回起動時にSmartScreenの警告が出る場合があります
@@ -120,6 +121,9 @@ npm run open       # Xcodeで開く
 
 ## 変更履歴（抜粋）
 
+- v2.6.1: Web版ホーム/設定/案内カードにWindows版ダウンロードボタン
+  （直接リンク・手順付き）、iPadホーム画面追加の案内バナー
+  （閉じると記憶）。アイコン参照をSVG＋埋め込みPNGに変更し404解消
 - v2.6.0: Windows版を本物のブラウザとして完成（webview直接接続・
   ダウンロード・ページ内検索・日本語メニュー）。iPadアプリ
   （Capacitor/WKWebView）プロジェクト追加。Web版は開けないサイトで

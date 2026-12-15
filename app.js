@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.6.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.6.1 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -225,6 +225,7 @@ function showBlocked(tab,url,hard){hideFail();
   ?"このサイトはプロキシ経由のアクセスを弾いています。Windows版（本物のブラウザとして動作）ならそのまま開けます。外部で開くか、本文だけリーダーで読むこともできます。"
   :"プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。";
  $("#blocked-desktop").classList.toggle("hidden",!hard);
+ $("#blocked-dl-note")?.classList.toggle("hidden",!hard);
  $("#blocked-proxy").textContent=hard?"🛰 それでもプロキシで試す":"🛰 プロキシで開く";}
 function loadPage(tab,url){hideFail();
  const{src,blocked,useP,useSearch,useEmbed,useYt}=frameSrcFor(tab,url);
@@ -884,7 +885,14 @@ function bindNative(){
  const isIOS=/iPad|iPhone/.test(navigator.userAgent)||
   (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
  const standalone=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
- if(isIOS&&!standalone&&!isCapacitor())$("#ipad-install-btn")?.classList.remove("hidden");
+ if(isIOS&&!standalone&&!isCapacitor()){
+  $("#ipad-install-btn")?.classList.remove("hidden");
+  if(!state.settings.ipadHintDismissed)$("#ipad-banner")?.classList.remove("hidden");}
+ $("#ipad-banner-how")?.addEventListener("click",()=>$("#help-overlay").classList.remove("hidden"));
+ $("#ipad-banner-close")?.addEventListener("click",()=>{
+  state.settings.ipadHintDismissed=true;save();
+  $("#ipad-banner")?.classList.add("hidden");});
+ if(isNative())$("#dl-card")?.classList.add("hidden"); // アプリ版ではダウンロード案内は不要
 }
 function init(){
  for(const t of state.tabs){if(!Array.isArray(t.history)||!t.history.length)t.history=[t.url];

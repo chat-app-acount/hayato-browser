@@ -1,0 +1,59 @@
+name: iOS unsigned IPA (SideStore用)
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "ReleaseにもIPAを添付する"
+        type: boolean
+        default: true
+permissions:
+  contents: write
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install & sync web assets
+        working-directory: ios-app
+        run: |
+          npm install
+          npm run sync-web
+          npx cap sync ios
+      - name: Build (iphoneos, unsigned)
+        working-directory: ios-app
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -sdk iphoneos -configuration Release -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned IPA
+        working-directory: ios-app
+        run: |
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$APP_PATH"
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry HayatoBrowser.ipa Payload
+          ls -lh HayatoBrowser.ipa
+      - name: Read version
+        id: ver
+        working-directory: ios-app
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HayatoBrowser-unsigned-ipa
+          path: ios-app/build/HayatoBrowser.ipa
+          if-no-files-found: error
+      - name: Publish to Release
+        if: inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ios-unsigned-v${{ steps.ver.outputs.version }}"
+          NOTES="Hayato Browser iPad/iPhone版 未署名IPA。SideStoreで本人のApple ID署名をして入れてください。手順: docs/sidestore-guide.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ios-app/build/HayatoBrowser.ipa --clobber
+          else
+            gh release create "$TAG" ios-app/build/HayatoBrowser.ipa --title "Hayato Browser iOS unsigned IPA v${{ steps.ver.outputs.version }}" --notes "$NOTES"
+          fi

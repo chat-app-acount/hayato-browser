@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.8.1 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.8.2 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -389,21 +389,39 @@ function pctDecode(s){return String(s||"").replace(/(?:%[0-9A-Fa-f]{2})+/g,m=>{
  try{return decodeURIComponent(m);}catch{
   const bytes=Uint8Array.from(m.match(/%[0-9A-Fa-f]{2}/g).map(h=>parseInt(h.slice(1),16)));
   return new TextDecoder("utf-8").decode(bytes).replace(/�+/g,"");}});}
-/* Markdown本文→読めるプレーン文。リンクURL（%XXだらけ）や画像・脚注を落としてから復号 */
+/* Markdownリンク/画像を括弧の入れ子・タイトル付きでも正確に除去（URL残留防止） */
+function stripMdLinks(md){const src=String(md||"");let out="",i=0;
+ while(i<src.length){const isImg=src.startsWith("![",i);
+  if(isImg||src[i]==="["){const start=i+(isImg?2:1);let depth=1,j=start;
+   while(j<src.length&&depth>0){if(src[j]==="[")depth++;else if(src[j]==="]")depth--;j++;}
+   if(depth===0){const label=src.slice(start,j-1);let k=j;
+    while(k<src.length&&(src[k]===" "||src[k]==="\t"))k++;
+    if(src[k]==="("){let pd=1;k++;
+     while(k<src.length&&pd>0){if(src[k]==="(")pd++;else if(src[k]===")")pd--;k++;}
+     if(pd===0){out+=isImg?" ":label;i=k;continue;}}
+    else if(src[k]==="["){let rd=1;k++;
+     while(k<src.length&&rd>0){if(src[k]==="[")rd++;else if(src[k]==="]")rd--;k++;}
+     if(rd===0){out+=isImg?" ":label;i=k;continue;}}}}
+  out+=src[i];i++;}
+ return out;}
+/* Markdown本文→読めるプレーン文。リンクURL（%XXだらけ）を落としてから復号し、
+   それでも%XXが残る行は丸ごと除外する */
 function cleanReaderText(md){
- let t=String(md||"");
- t=t.replace(/!\[[^\]]*\]\([^)]*\)/g," ")                 /* 画像 */
-    .replace(/\[([^\]]+)\]\([^)]*\)/g,"$1")              /* リンクは表示文だけ残す */
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g,"$1")             /* 参照リンク */
-    .replace(/\[\^[^\]]*\]/g,"").replace(/\[\d+\]/g,"")  /* 脚注・出典番号 */
-    .replace(/https?:\/\/\S+/g," ")                      /* 裸のURL */
-    .replace(/<[^>]+>/g," ")                             /* HTMLタグ */
+ let t=stripMdLinks(String(md||""));
+ t=t.replace(/\[\^[^\]]*\]/g,"").replace(/\[\s*\d+\s*\]/g,"")
+    .replace(/https?:\/\/\S+/g," ")
+    .replace(/<[^>]+>/g," ")
     .replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g,m=>({"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&#39;":"'","&nbsp;":" "}[m]))
     .replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(+n));
- t=pctDecode(t);
+ for(let i=0;i<3;i++){const n=pctDecode(t);if(n===t)break;t=n;} t=t.replace(/\\n/g," ");
  const lines=t.split("\n").map(l=>l.replace(/^\s{0,3}#{1,6}\s*/,"").replace(/^\s*[-*+>]\s+/,"")
    .replace(/[*_`~]/g,"").replace(/^=+\s*/,"").replace(/\s*=+$/,"").replace(/\s+/g," ").trim())
-  .filter(l=>l.length>1&&!/^[|\-=:・\s]+$/.test(l)&&!/(?:%[0-9A-Fa-f]{2}){4,}/.test(l));
+  .filter(l=>{if(l.length<2||/^[|\-=:・\s]+$/.test(l))return false;
+   if(/^\||\[\s*編集\s*\]|^出典[:：]|については「[^」]*」をご覧ください|^この項目では|\|\s*(image|caption)\d+\s*=/.test(l))return false;
+   const pct=(l.match(/%[0-9A-Fa-f]{2}/g)||[]).length;
+   if(pct>=2||pct*3/l.length>0.01)return false;
+   const read=(l.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g)||[]).length;
+   return read/l.length>0.3;});
  return lines.join("\n").trim();}
 /* 復号後も読めない文字列ならfalse（呼び出し側でタイトル文脈へフォールバック） */
 function isReadableText(t){const s=String(t||"");if(s.length<30)return false;
@@ -434,6 +452,18 @@ function mdSafe(md){const out=[];let list=false,code=false;
  return out.join("\n");}
 async function fetchReader(url){if(readerCache.has(url))return readerCache.get(url);
  let err=null;
+ const put=e=>{if(readerCache.size>20)readerCache.clear();readerCache.set(url,e);return e;};
+ /* 1) Worker /reader（サーバー側で整形済みプレーンテキスト。%XX混入なし） */
+ try{const base=(proxyBase()||DEFAULT_PROXY).replace(/\/$/,"");
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),25000);
+  const r=await fetch(base+"/reader?url="+encodeURIComponent(url),{signal:c.signal});
+  clearTimeout(t);
+  if(r.ok){const d=await r.json();
+   const text=cleanReaderText(d.text||"");
+   if(isReadableText(text))return put({title:pctDecode(d.title||titleOf(url)),text,
+    html:text.split("\n").filter(Boolean).map(l=>"<p>"+esc(l)+"</p>").join("")});}
+ }catch(e){err=e;}
+ /* 2) r.jina.ai 直接（フォールバック） */
  for(let a=0;a<2;a++){try{
    const c=new AbortController(),t=setTimeout(()=>c.abort(),25000);
    const r=await fetch("https://r.jina.ai/"+url,{signal:c.signal,headers:{Accept:"text/plain"}});
@@ -441,9 +471,7 @@ async function fetchReader(url){if(readerCache.has(url))return readerCache.get(u
    const raw=await r.text();if(!raw||raw.trim().length<20)throw new Error("本文を取得できませんでした");
    const p=parseReader(raw,url);
    if(!isReadableText(p.text))throw new Error("本文を読み取れませんでした");
-   const e={title:p.title,text:p.text,html:mdSafe(p.raw)};
-   if(readerCache.size>20)readerCache.clear();
-   readerCache.set(url,e);return e;
+   return put({title:p.title,text:p.text,html:mdSafe(p.raw)});
   }catch(e){err=e;if(a===0)await new Promise(r=>setTimeout(r,700));}}
  throw err||new Error("取得に失敗しました");}
 async function openReader(tab,url){const art=$("#reader-article");$("#reader-url").textContent=url;
@@ -515,7 +543,7 @@ function toolSolve(explain=false){if(needInput())return;
 const splitSentences=t=>pctDecode(String(t||"")).replace(/\n+/g," ")
  .replace(/(\d)\.(\d)/g,"$1\u0001$2") /* 小数点で文を割らない */
  .match(/[^。．.!?！？]+[。．.!?！？]?/g)?.map(s=>s.replace(/\u0001/g,".").trim())
- .filter(s=>s.length>3&&s.length<=500&&!/(?:%[0-9A-Fa-f]{2}){3,}/.test(s)&&!/https?:\/\//.test(s))||[];
+ .filter(s=>{if(s.length<=3||s.length>500||/https?:\/\//.test(s))return false;const pct=(s.match(/%[0-9A-Fa-f]{2}/g)||[]).length;if(pct>=1)return false;const read=(s.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g)||[]).length;return read/s.length>0.35;})||[];
 function toolSummarize(){if(needInput())return;const sents=splitSentences(assistInput());
  if(sents.length<=2){setResult("要約するには文章が短すぎます。\n\n"+assistInput());return;}
  const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
@@ -639,6 +667,7 @@ async function pageText(){
 function summarizeText(text,k=5){
  let sents=splitSentences(cleanReaderText(text));
  const long=sents.filter(s=>s.length>=15);if(long.length>=3)sents=long;
+ if(!sents.length)return "";
  if(sents.length<=2)return sents.join("\n");
  const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
   for(let i=0;i<c.length-1;i++)g.push(c.slice(i,i+2));return g;};
@@ -729,7 +758,8 @@ async function handleChat(text){const q=text.trim();if(!q)return;
     return reply(kw.length?"キーワード: "+kw.join("、"):"キーワードを抽出できなかった。");}
    if(/分かりやすく|説明/.test(q))
     return reply("「"+e.title+"」の内容だ。\n"+summarizeText(e.text,4)+"\n\n※本文からの抽出だ。詳しく聞きたい点を言ってくれれば、関連箇所を探す。");
-   return reply("要約した（「"+e.title+"」）。\n"+summarizeText(e.text,5)+"\n\n※抽出型のローカル要約だ。");}
+   const sm=summarizeText(e.text,5);
+   return reply(sm?"要約した（「"+e.title+"」）。\n"+sm+"\n\n※抽出型のローカル要約だ。":"本文を読み取れなかった。タイトルは「"+e.title+"」だ。リーダーで読んでみてくれ。");}
   if(/プロキシ|サイト内で開|この中で開けるように/.test(q)){openProxySetup();
    return reply("プロキシは組み込み済みだ。表示を拒否するサイトも自動でこの中で開く。自分専用に変える場合だけ設定してくれ。");}
   if(/リーダー/.test(q)&&/(読|開|表示|して)/.test(q)){toggleReader(true);return reply("リーダーで本文を表示した。");}
@@ -766,7 +796,7 @@ async function handleChat(text){const q=text.trim();if(!q)return;
    const e=await pageText();
    if(e){const a=answerFromPage(q,e.text);
     if(a)return reply(a+"\n\n※本文からの抽出だ。自由な会話には設定でAPIキーを入れてくれ。");
-    return reply("ページ内に直接の答えが見当たらなかった。要点はこうだ。\n"+summarizeText(e.text,3));}
+    const sm=summarizeText(e.text,3);return reply(sm?"ページ内に直接の答えが見当たらなかった。要点はこうだ。\n"+sm:"ページ内に直接の答えが見当たらなかった。");}
    return reply("本文を取得できなかったので、このページの内容には答えられない。タイトルは「"+(tab.title||titleOf(tab.url))+"」だ。");}
   if(isHomeTab()&&/[？?]|とは|なぜ|どう|教えて/.test(q))
    return reply("その質問はローカルでは答えられない。「〜を検索して」と言ってくれればこの中で調べる。ニュースなら「今日のニュースは？」だ。自由な会話には設定でAPIキーを入れてくれ。");

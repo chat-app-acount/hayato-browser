@@ -992,10 +992,157 @@ async function handleNews() {
   });
 }
 
+
+/* 本文取得 GET /reader?url=<対象>
+   サーバー側で本文だけを抽出・整形してJSONで返す。
+   リンクURL（%XXだらけ）が要約に混入しないよう、ここで完全に落とす。
+   1) 対象HTMLを直接取得して本文抽出 2) 駄目なら r.jina.ai 経由を整形 */
+export function pctDecodeText(s) {
+  let t = String(s || "");
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => {
+      try { return decodeURIComponent(m); } catch {
+        const bytes = Uint8Array.from(m.match(/%[0-9A-Fa-f]{2}/g).map(h => parseInt(h.slice(1), 16)));
+        return new TextDecoder("utf-8").decode(bytes).replace(/�+/g, "");
+      }
+    });
+    if (next === t) break;
+    t = next;
+  }
+  return t;
+}
+/* Markdownリンク/画像を、括弧の入れ子・タイトル付きでも正確に除去する */
+export function stripMarkdownLinks(md) {
+  const src = String(md || "");
+  let out = "", i = 0;
+  while (i < src.length) {
+    const isImg = src.startsWith("![", i);
+    if (isImg || src[i] === "[") {
+      const start = i + (isImg ? 2 : 1);
+      let depth = 1, j = start;
+      while (j < src.length && depth > 0) {
+        if (src[j] === "[") depth++;
+        else if (src[j] === "]") depth--;
+        j++;
+      }
+      if (depth === 0) {
+        const label = src.slice(start, j - 1);
+        let k = j;
+        while (k < src.length && (src[k] === " " || src[k] === "\t")) k++;
+        if (src[k] === "(") {
+          let pd = 1; k++;
+          while (k < src.length && pd > 0) {
+            if (src[k] === "(") pd++;
+            else if (src[k] === ")") pd--;
+            k++;
+          }
+          if (pd === 0) { out += isImg ? " " : label; i = k; continue; }
+        } else if (src[k] === "[") {
+          let rd = 1; k++;
+          while (k < src.length && rd > 0) {
+            if (src[k] === "[") rd++;
+            else if (src[k] === "]") rd--;
+            k++;
+          }
+          if (rd === 0) { out += isImg ? " " : label; i = k; continue; }
+        }
+      }
+    }
+    out += src[i]; i++;
+  }
+  return out;
+}
+export function cleanPlainText(raw) {
+  let t = stripMarkdownLinks(String(raw || ""));
+  t = t.replace(/\[\^[^\]]*\]/g, "").replace(/\[\d+\]/g, "")
+       .replace(/https?:\/\/\S+/g, " ")
+       .replace(/<[^>]+>/g, " ");
+  t = pctDecodeText(decodeEntities(t)).replace(/\\n/g, " ");
+  const lines = t.split("\n").map(l => l
+      .replace(/^\s{0,3}#{1,6}\s*/, "").replace(/^\s*[-*+>]\s+/, "")
+      .replace(/[*_`~]/g, "").replace(/\s+/g, " ").trim())
+    .filter(l => {
+      if (l.length < 2) return false;
+      if (/^\||\[\s*編集\s*\]|^出典[:：]|については「[^」]*」をご覧ください|^この項目では|\|\s*(image|caption)\d+\s*=/.test(l)) return false;
+      const pct = (l.match(/%[0-9A-Fa-f]{2}/g) || []).length;
+      if (pct >= 2 || pct * 3 / l.length > 0.01) return false;
+      const read = (l.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g) || []).length;
+      return read / l.length > 0.3;
+    });
+  return lines.join("\n").trim();
+}
+export function extractHtmlText(html) {
+  let h = String(html || "");
+  const tm = h.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = tm ? pctDecodeText(decodeEntities(tm[1].replace(/<[^>]+>/g, " "))).replace(/\s+/g, " ").trim() : "";
+  h = h.replace(/<!--[\s\S]*?-->/g, " ")
+       .replace(/<(script|style|noscript|svg|iframe|form|nav|header|footer|aside|button|select|textarea)[\s\S]*?<\/\1>/gi, " ");
+  const main = h.match(/<article[\s>][\s\S]*?<\/article>/i) || h.match(/<main[\s>][\s\S]*?<\/main>/i);
+  if (main && main[0].length > 800) h = main[0];
+  h = h.replace(/<br\s*\/?>/gi, "\n")
+       .replace(/<\/(p|div|section|article|li|tr|h[1-6]|blockquote|pre|table)>/gi, "\n")
+       .replace(/<li[^>]*>/gi, "\n・");
+  return { title, text: cleanPlainText(h) };
+}
+async function fetchTextTimeout(url, headers, ms) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms || 15000);
+  try {
+    const r = await fetch(url, { signal: c.signal, redirect: "follow", headers });
+    return r;
+  } finally { clearTimeout(t); }
+}
+async function handleReader(reqUrl) {
+  const { url: target, error } = validateTarget(reqUrl.searchParams.get("url"));
+  if (error) return textResponse(error, 400);
+  const json = (obj, status) => new Response(JSON.stringify(obj), {
+    status: status || 200,
+    headers: corsHeaders({ "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": status ? "no-store" : "public, max-age=300" }),
+  });
+  // 1) 直接取得してHTMLから本文抽出（リンクURLが入り込む余地がない）
+  for (const ua of [BROWSER_UA,
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"]) {
+  try {
+    const r = await fetchTextTimeout(target.href, {
+      "User-Agent": ua,
+      "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+      "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+    }, 15000);
+    const type = (r.headers.get("Content-Type") || "").toLowerCase();
+    if (r.ok && (type.includes("html") || type.includes("text"))) {
+      const body = await r.text();
+      const { title, text } = type.includes("html")
+        ? extractHtmlText(body)
+        : { title: "", text: cleanPlainText(body) };
+      if (text.length >= 200)
+        return json({ title: title || target.hostname, text: text.slice(0, 60000), source: "direct" });
+    }
+  } catch {}
+  }
+  // 2) r.jina.ai 経由（Markdownをサーバー側で完全整形）
+  try {
+    const r = await fetchTextTimeout("https://r.jina.ai/" + target.href,
+      { "Accept": "text/plain" }, 20000);
+    if (r.ok) {
+      const raw = await r.text();
+      const tm = raw.match(/^Title:\s*(.+)$/m);
+      const idx = raw.indexOf("Markdown Content:");
+      const body = idx >= 0 ? raw.slice(idx + 17) : raw;
+      const text = cleanPlainText(body);
+      if (text.length >= 100)
+        return json({ title: tm ? pctDecodeText(tm[1].trim()) : target.hostname,
+          text: text.slice(0, 60000), source: "jina" });
+    }
+  } catch {}
+  return json({ error: "本文を取得できませんでした" }, 502);
+}
+
 async function handle(request) {
   const reqUrl = new URL(request.url);
   if (reqUrl.pathname === "/health") return textResponse("ok");
   if (reqUrl.pathname === "/news") return handleNews();
+  if (reqUrl.pathname === "/reader") return handleReader(reqUrl);
   if (reqUrl.pathname === "/search") return handleSearch(reqUrl);
   if (reqUrl.pathname === "/youtube") return handleYoutube(reqUrl);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });

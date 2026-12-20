@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.6.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.8.2 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -13,8 +13,13 @@ const ENGINES={
 const BLOCKERS=["google.com","google.co.jp","github.com","facebook.com","instagram.com","twitter.com","x.com","chatgpt.com","claude.ai","gemini.google.com","amazon.co.jp","amazon.com","netflix.com","line.me","notion.so","docs.google.com","drive.google.com","mail.google.com","accounts.google.com","apple.com","microsoft.com","live.com","yahoo.co.jp","search.yahoo.co.jp","rakuten.co.jp","duckduckgo.com","youtube.com","monica.im","deepl.com","translate.google.com","weathernews.jp"];
 /* プロキシ自体を弾くサイト（Web版では案内カード、デスクトップ/iPadアプリ版では直接開く） */
 const HARD_BLOCKED=["chatgpt.com","claude.ai","gemini.google.com","netflix.com","accounts.google.com",
- "mail.google.com","drive.google.com","docs.google.com","instagram.com","facebook.com",
- "x.com","twitter.com","linkedin.com","paypal.com","openai.com","auth.openai.com"];
+ "mail.google.com","drive.google.com","docs.google.com",
+ "linkedin.com","paypal.com","auth.openai.com"];
+/* 直接iframeで確実に表示できるサイトだけ直接表示。それ以外は全てプロキシ経由
+   （大半のサイトはX-Frame-Options/CSPで直接表示が真っ白になるため） */
+const DIRECT_OK=["wikipedia.org","wikimedia.org","example.com","example.org","example.net"];
+function directOk(url){try{const h=new URL(url).hostname.replace(/^www\./,"");
+ return DIRECT_OK.some(d=>h===d||h.endsWith("."+d));}catch{return false;}}
 const isElectronUA=()=>/Electron/i.test(navigator.userAgent||"")||!!window.hayatoDesktop;
 const capPlugin=()=>window.Capacitor?.Plugins?.HayatoWebView||null;
 const isCapacitor=()=>!!(window.Capacitor?.isNativePlatform?.()&&capPlugin());
@@ -25,7 +30,7 @@ function hardBlocked(url){if(!url||isNative())return false;
 const SHORTCUTS=[["YouTube","https://www.youtube.com/","#e62117"],["Wikipedia","https://ja.wikipedia.org/","#5b6b85"],["GitHub","https://github.com/","#24292f"],["ChatGPT","https://chatgpt.com/","#10a37f"],["Claude","https://claude.ai/","#d97757"],["Monica","https://monica.im/","#6c5ce7"],["天気","https://weathernews.jp/","#0284c7"],["地図","https://www.openstreetmap.org/","#7bc47f"]];
 function defaults(){return{
  settings:{themeMode:"dark",searchEngine:"google",panelSide:"right",panelOpen:innerWidth>900,
-  proxyEnabled:true,proxyUrl:"",apiKey:"",apiEndpoint:"https://api.openai.com/v1",apiModel:"gpt-4o-mini"},
+  proxyEnabled:true,proxyUrl:"",ctxOn:true,apiKey:"",apiEndpoint:"https://api.openai.com/v1",apiModel:"gpt-4o-mini"},
  tabs:[],activeTabId:null,panelTab:"chat",chat:[],
  bookmarks:SHORTCUTS.slice(0,3).map(([title,url])=>({id:uid(),title,url})),
  history:[],shortcuts:SHORTCUTS.map(([name,url,color])=>({id:uid(),name,url,color}))};}
@@ -109,7 +114,9 @@ function normalizeProxy(input){let v=String(input||"").trim();if(!v)return"";
 const proxyBase=()=>state.settings.proxyEnabled===false?"":(normalizeProxy(state.settings.proxyUrl)||DEFAULT_PROXY);
 const proxyUrlFor=url=>{const b=proxyBase();return b&&/^https?:/i.test(url||"")?b+"/?url="+encodeURIComponent(url):"";};
 function shouldProxy(tab,url){if(isNative()||!proxyBase()||!/^https?:/i.test(url||""))return false;
- if(tab?.proxyOff)return false;if(tab?.forceProxy)return true;return likelyBlocked(url);}
+ if(tab?.proxyOff)return false;if(tab?.forceProxy)return true;
+ if(searchQueryOf(url)!==null||youtubeBrowseUrl(url)||isEmbeddable(url))return false;
+ return !directOk(url);}
 async function testProxy(raw){const base=normalizeProxy(raw)||DEFAULT_PROXY;
  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
  try{const r=await fetch(base+"/health",{signal:c.signal}),tx=(await r.text()).trim();
@@ -123,7 +130,7 @@ async function saveProxyFrom(input,status){const raw=input.value.trim();
  try{const base=await testProxy(raw);
   state.settings.proxyUrl=raw?base:"";state.settings.proxyEnabled=true;save();syncSettings();
   status.textContent="接続できました ✓ 保存しました。サイトがこの中で開きます。";toast("🛰 プロキシを設定しました");
-  const t=activeTab();if(t&&!t.url.startsWith("about:")){$("#page-frame").dataset.cur="";showTab(t);}
+  const t=activeTab();if(t&&!t.url.startsWith("about:")){activeFrame().dataset.cur="";showTab(t);}
   return true;
  }catch(e){status.textContent="接続できませんでした："+(e.message||e);return false;}}
 /* 外観・パネル */
@@ -135,15 +142,18 @@ function applySettings(){const s=state.settings;
  $("#panel-mode-badge").textContent=s.apiKey?"AI接続可":"ローカル処理";
  $("#chat-mode-note").textContent=s.apiKey?"AI接続中：自由に質問できます":"「ヘルプ」でできることを表示";
  $("#ai-run").classList.toggle("hidden",!s.apiKey);}
-function togglePanel(force){state.settings.panelOpen=force!==undefined?force:!state.settings.panelOpen;save();applySettings();}
+let panelReady=false;
+function togglePanel(force){state.settings.panelOpen=force!==undefined?force:!state.settings.panelOpen;save();applySettings();
+ if(state.settings.panelOpen&&!panelReady){panelReady=true;renderChat();fillUnits();setPanelTab(state.panelTab||"chat");}}
 /* タブ・表示 */
 const activeTab=()=>state.tabs.find(t=>t.id===state.activeTabId)||state.tabs[0];
-window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=$("#page-frame");
- if(e.source&&frame.contentWindow&&e.source!==frame.contentWindow)return;
+window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=activeFrame();
+ if(e.source&&![...framePool.values()].some(f=>f.contentWindow===e.source))return;
+ if(d.hayatoReader){toggleReader(true);return;}
  if(typeof d.hayatoNavigate==="string"){try{const u=new URL(d.hayatoNavigate);
    if(!/^https?:$/.test(u.protocol))return;
    const wasProxied=(frame.dataset.cur||"").startsWith(proxyBase()||"\0");
-   const keepProxy=!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)&&(wasProxied||likelyBlocked(u.href));
+   const keepProxy=!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)&&(wasProxied||!directOk(u.href));
    if(d.newTab){const nt=newTab(u.href);nt.forceProxy=keepProxy;nt.proxyOff=false;save();showTab(nt);}
    else{const t=activeTab();if(!t)return;t.forceProxy=keepProxy;t.proxyOff=false;navigate(t,u.href);}
   }catch(_){}return;}
@@ -156,11 +166,12 @@ window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=$(
    if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}
    $("#address-bar").value=u.href;save();renderTabs();updateStar();
    $("#back-btn").disabled=t.hIndex<=0;$("#forward-btn").disabled=t.hIndex>=t.history.length-1;}
-  frame.dataset.cur=frameSrcFor(t,u.href).src;
+  frameFor(t).dataset.cur=frameSrcFor(t,u.href).src;
  }catch(_){}});
 function newTab(url="about:home",act=true){const t={id:uid(),url,history:[url],hIndex:0};
  state.tabs.push(t);if(act)state.activeTabId=t.id;save();renderTabs();if(act)showTab(t);return t;}
 function closeTab(id){const i=state.tabs.findIndex(t=>t.id===id);if(i<0)return;
+ const f=framePool.get(id);if(f){f.remove();framePool.delete(id);}
  state.tabs.splice(i,1);
  if(!state.tabs.length){newTab();return;}
  if(state.activeTabId===id)state.activeTabId=state.tabs[Math.min(i,state.tabs.length-1)].id;
@@ -182,6 +193,7 @@ function showTab(tab){if(!tab)return;hideSuggest();const url=tab.url;
  $("#reader-view").classList.toggle("hidden",!reader);
  $("#web-view").classList.toggle("hidden",home||reader);
  if(home||reader){if(isCapacitor())capPlugin().hide().catch(()=>{});}
+ updateContextBar();
  if(home){endLoad();renderHome();return;}
  if(reader){endLoad();openReader(tab,url);return;}
  loadPage(tab,url);}
@@ -215,41 +227,74 @@ function hideFail(){$("#fail-card")?.classList.add("hidden");clearTimeout(failTi
 function showFail(msg){endLoad();const c=$("#fail-card");if(!c)return;
  if(msg)$("#fail-desc").textContent=msg;
  c.classList.remove("hidden");
- $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");}
+ hideAllFrames();$("#page-webview")?.classList.add("hidden");}
 function showBlocked(tab,url,hard){hideFail();
  $("#blocked-card").classList.remove("hidden");
- $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ hideAllFrames();$("#page-webview")?.classList.add("hidden");
  $("#proxy-bar").classList.add("hidden");endLoad();
  $("#blocked-title").textContent=hard?`${hostOf(url)} はWeb版では開けません`:"このサイトはそのまま表示できません";
  $("#blocked-desc").textContent=hard
   ?"このサイトはプロキシ経由のアクセスを弾いています。Windows版（本物のブラウザとして動作）ならそのまま開けます。外部で開くか、本文だけリーダーで読むこともできます。"
   :"プロキシ経由ならこの中で開けます。本文だけならリーダーでも読めます。";
  $("#blocked-desktop").classList.toggle("hidden",!hard);
+ $("#blocked-dl-note")?.classList.toggle("hidden",!hard);
  $("#blocked-proxy").textContent=hard?"🛰 それでもプロキシで試す":"🛰 プロキシで開く";}
+/* タブごとにiframeを保持（最大3枚）。タブ切替で再読み込みしない */
+const framePool=new Map();
+function frameFor(tab){
+ let f=framePool.get(tab.id);
+ if(!f){f=document.createElement("iframe");f.className="page-frame";f.title="Webページ";
+  f.setAttribute("allow","autoplay; encrypted-media; picture-in-picture; fullscreen");
+  f.setAttribute("sandbox","allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation");
+  f.setAttribute("referrerpolicy","no-referrer-when-downgrade");f.allowFullscreen=true;
+  f.dataset.cur="";f.dataset.tabId=tab.id;
+  f.addEventListener("load",()=>{f.dataset.loaded="1";
+   if(activeTab()?.id===tab.id){endLoad();clearTimeout(failTimer);}});
+  $("#web-view").appendChild(f);framePool.set(tab.id,f);
+  if(framePool.size>3){for(const [id,of] of framePool){
+   if(id!==tab.id&&id!==state.activeTabId){of.remove();framePool.delete(id);break;}}}}
+ return f;}
+function activeFrame(){const t=activeTab();
+ return (!isNative()&&t&&framePool.get(t.id))||$("#page-frame");}
+function hideAllFrames(){for(const f of framePool.values())f.classList.add("hidden");
+ $("#page-frame")?.classList.add("hidden");}
 function loadPage(tab,url){hideFail();
  const{src,blocked,useP,useSearch,useEmbed,useYt}=frameSrcFor(tab,url);
- if(!isNative()&&hardBlocked(url)&&!tab.tryHard){showBlocked(tab,url,true);return;}
- if(blocked&&!useP&&!useEmbed&&!isNative()){showBlocked(tab,url,false);return;}
+ if(!isNative()&&hardBlocked(url)&&!tab.tryHard){hideAllFrames();showBlocked(tab,url,true);return;}
+ if(blocked&&!useP&&!useEmbed&&!isNative()){hideAllFrames();showBlocked(tab,url,false);return;}
  $("#blocked-card").classList.add("hidden");
  $("#proxy-bar").classList.toggle("hidden",!useP);
  $("#proxy-bar-label").textContent=useYt?"▶ YouTube — 動画を押すとこの中で再生":useSearch?"🔎 検索結果 — サイトを押すとこの中で開きます":"🛰 プロキシ表示中";
- if(isCapacitor()){ // iPadアプリ: ネイティブWKWebViewを重ねて表示（直接接続）
-  $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ if(isCapacitor()){
+  hideAllFrames();$("#page-webview")?.classList.add("hidden");
   const r=$("#content").getBoundingClientRect();
   startLoad();
   capPlugin().show({url:src,x:r.x,y:r.y,width:r.width,height:r.height}).catch(()=>showFail());
   tab._nativeSrc=src;return;}
- const view=pageView(),other=isElectronUA()?$("#page-frame"):$("#page-webview");
- other?.classList.add("hidden");view.classList.remove("hidden");
- if(view.dataset.cur!==src){view.dataset.cur=src;startLoad();
-  view.setAttribute("src",src);try{view.src=src;}catch{}
+ if(isElectronUA()){const view=$("#page-webview");hideAllFrames();
+  view.classList.remove("hidden");
+  if(view.dataset.cur!==src){view.dataset.cur=src;startLoad();
+   view.setAttribute("src",src);try{view.src=src;}catch{}}
+  return;}
+ const view=frameFor(tab);
+ for(const [id,f] of framePool)f.classList.toggle("hidden",id!==tab.id);
+ $("#page-frame")?.classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ if(view.dataset.cur!==src){view.dataset.cur=src;view.dataset.loaded="";startLoad();
+  view.src=src;
   clearTimeout(failTimer);
-  if(!isNative())failTimer=setTimeout(()=>{ // 真っ白のまま固まったら案内を出す
-   if(activeTab()===tab&&tab.viewMode==="web"&&!$("#load-bar").classList.contains("done"))
-    showFail("読み込みに時間がかかっています。サイト側の制限かもしれません。");
-  },25000);}}
+  const started=Date.now();
+  const check=()=>{if(activeTab()!==tab||tab.viewMode!=="web")return;
+   if(view.dataset.loaded)return;
+   const waited=Date.now()-started;
+   if(!useP&&proxyBase()&&waited>=9000&&!tab._autoProxied){
+    tab._autoProxied=true;tab.forceProxy=true;tab.proxyOff=false;
+    toast("🛰 表示できないためプロキシ経由に切り替えました");
+    view.dataset.cur="";loadPage(tab,url);return;}
+   if(waited>=22000){showFail("読み込みに時間がかかっています。サイト側の制限かもしれません。");return;}
+   failTimer=setTimeout(check,3000);};
+  failTimer=setTimeout(check,9000);}}
 function navigate(tab,url,push=true){if(!tab||!url)return;
- hideSuggest();hideFail();if(tab.url!==url)tab.tryHard=false;
+ hideSuggest();hideFail();if(tab.url!==url){tab.tryHard=false;tab._autoProxied=false;}
  tab.viewMode="web";
  if(isEmbeddable(url)||youtubeBrowseUrl(url))tab.forceProxy=false; // YouTube等は高速経路を優先
  if(push&&tab.url!==url){tab.history=tab.history.slice(0,tab.hIndex+1);tab.history.push(url);tab.hIndex++;}
@@ -257,7 +302,7 @@ function navigate(tab,url,push=true){if(!tab||!url)return;
  if(/^https?:/i.test(url)){state.history=[{url,title:titleOf(url),ts:Date.now()},
   ...state.history.filter(h=>h.url!==url)].slice(0,200);}
  save();renderTabs();showTab(tab);}
-function syncNav(url,title){const t=activeTab();if(!t||!/^https?:/i.test(url||""))return;
+function syncNav(url,title){const t=activeTab();setTimeout(updateContextBar,0);if(!t||!/^https?:/i.test(url||""))return;
  if(title)t.title=title;
  if(t.url!==url){
   if(t.history[t.hIndex-1]===url)t.hIndex--;
@@ -280,7 +325,7 @@ const goForward=()=>{const t=activeTab();if(!t)return;
 function reloadPage(){const t=activeTab();if(!t)return;hideFail();
  if(isElectronUA()&&t.viewMode==="web"){try{$("#page-webview").reload();startLoad();return;}catch{}}
  if(isCapacitor()&&t.viewMode==="web"){capPlugin().reload().catch(()=>{});startLoad();return;}
- pageView().dataset.cur="";showTab(t);}
+ activeFrame().dataset.cur="";showTab(t);}
 const openExternal=url=>{if(!url||!/^https?:/i.test(url))return;
  if(window.hayatoDesktop?.openExternal)window.hayatoDesktop.openExternal(url);
  else window.open(url,"_blank","noopener");};
@@ -302,7 +347,8 @@ function renderHome(){const g=$("#shortcut-grid");g.innerHTML="";
  for(const h of state.history.slice(0,8)){const li=document.createElement("li");
   li.innerHTML=`${esc(h.title||h.url)} <small>${esc(hostOf(h.url))}</small>`;
   li.onclick=()=>navigate(activeTab(),h.url);ul.appendChild(li);}
- if(!state.history.length)ul.innerHTML="<li><small>まだ履歴がありません</small></li>";}
+ if(!state.history.length)ul.innerHTML="<li><small>まだ履歴がありません</small></li>";
+ loadHomeNews();}
 function tickClock(){const d=new Date();
  $("#clock-time").textContent=d.toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
  $("#clock-date").textContent=d.toLocaleDateString("ja-JP",{month:"long",day:"numeric",weekday:"long"});}
@@ -338,11 +384,56 @@ function renderDrawer(){const q=$("#drawer-search").value.trim().toLowerCase();
   list.appendChild(el);}}
 /* リーダー */
 const readerCache=new Map();
+/* %E3%83%88…形式（URLエンコード済み日本語）を復号する。途中から切れた列でも壊れない */
+function pctDecode(s){return String(s||"").replace(/(?:%[0-9A-Fa-f]{2})+/g,m=>{
+ try{return decodeURIComponent(m);}catch{
+  const bytes=Uint8Array.from(m.match(/%[0-9A-Fa-f]{2}/g).map(h=>parseInt(h.slice(1),16)));
+  return new TextDecoder("utf-8").decode(bytes).replace(/�+/g,"");}});}
+/* Markdownリンク/画像を括弧の入れ子・タイトル付きでも正確に除去（URL残留防止） */
+function stripMdLinks(md){const src=String(md||"");let out="",i=0;
+ while(i<src.length){const isImg=src.startsWith("![",i);
+  if(isImg||src[i]==="["){const start=i+(isImg?2:1);let depth=1,j=start;
+   while(j<src.length&&depth>0){if(src[j]==="[")depth++;else if(src[j]==="]")depth--;j++;}
+   if(depth===0){const label=src.slice(start,j-1);let k=j;
+    while(k<src.length&&(src[k]===" "||src[k]==="\t"))k++;
+    if(src[k]==="("){let pd=1;k++;
+     while(k<src.length&&pd>0){if(src[k]==="(")pd++;else if(src[k]===")")pd--;k++;}
+     if(pd===0){out+=isImg?" ":label;i=k;continue;}}
+    else if(src[k]==="["){let rd=1;k++;
+     while(k<src.length&&rd>0){if(src[k]==="[")rd++;else if(src[k]==="]")rd--;k++;}
+     if(rd===0){out+=isImg?" ":label;i=k;continue;}}}}
+  out+=src[i];i++;}
+ return out;}
+/* Markdown本文→読めるプレーン文。リンクURL（%XXだらけ）を落としてから復号し、
+   それでも%XXが残る行は丸ごと除外する */
+function cleanReaderText(md){
+ let t=stripMdLinks(String(md||""));
+ t=t.replace(/\[\^[^\]]*\]/g,"").replace(/\[\s*\d+\s*\]/g,"")
+    .replace(/https?:\/\/\S+/g," ")
+    .replace(/<[^>]+>/g," ")
+    .replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g,m=>({"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&#39;":"'","&nbsp;":" "}[m]))
+    .replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(+n));
+ for(let i=0;i<3;i++){const n=pctDecode(t);if(n===t)break;t=n;} t=t.replace(/\\n/g," ");
+ const lines=t.split("\n").map(l=>l.replace(/^\s{0,3}#{1,6}\s*/,"").replace(/^\s*[-*+>]\s+/,"")
+   .replace(/[*_`~]/g,"").replace(/^=+\s*/,"").replace(/\s*=+$/,"").replace(/\s+/g," ").trim())
+  .filter(l=>{if(l.length<2||/^[|\-=:・\s]+$/.test(l))return false;
+   if(/^\||\[\s*編集\s*\]|^出典[:：]|については「[^」]*」をご覧ください|^この項目では|\|\s*(image|caption)\d+\s*=/.test(l))return false;
+   const pct=(l.match(/%[0-9A-Fa-f]{2}/g)||[]).length;
+   if(pct>=2||pct*3/l.length>0.01)return false;
+   const read=(l.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g)||[]).length;
+   return read/l.length>0.3;});
+ return lines.join("\n").trim();}
+/* 復号後も読めない文字列ならfalse（呼び出し側でタイトル文脈へフォールバック） */
+function isReadableText(t){const s=String(t||"");if(s.length<30)return false;
+ const pct=(s.match(/%[0-9A-Fa-f]{2}/g)||[]).length;
+ if(pct*3/s.length>0.02)return false;
+ const read=(s.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g)||[]).length;
+ return read/s.length>0.25;}
 function parseReader(raw,url){let title=titleOf(url),body=String(raw||"");
- const m=body.match(/^Title:\s*(.+)$/m);if(m)title=m[1].trim();
+ const m=body.match(/^Title:\s*(.+)$/m);if(m)title=pctDecode(m[1].trim());
  const i=body.indexOf("Markdown Content:");
  body=i>=0?body.slice(i+17):body.replace(/^(Title|URL Source|Published Time):.*$/gm,"");
- return{title,text:body.trim()};}
+ return{title,text:cleanReaderText(body),raw:body.trim()};}
 function mdSafe(md){const out=[];let list=false,code=false;
  const inl=t=>esc(t)
   .replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,'<img alt="$1" src="$2" loading="lazy">')
@@ -361,14 +452,26 @@ function mdSafe(md){const out=[];let list=false,code=false;
  return out.join("\n");}
 async function fetchReader(url){if(readerCache.has(url))return readerCache.get(url);
  let err=null;
+ const put=e=>{if(readerCache.size>20)readerCache.clear();readerCache.set(url,e);return e;};
+ /* 1) Worker /reader（サーバー側で整形済みプレーンテキスト。%XX混入なし） */
+ try{const base=(proxyBase()||DEFAULT_PROXY).replace(/\/$/,"");
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),25000);
+  const r=await fetch(base+"/reader?url="+encodeURIComponent(url),{signal:c.signal});
+  clearTimeout(t);
+  if(r.ok){const d=await r.json();
+   const text=cleanReaderText(d.text||"");
+   if(isReadableText(text))return put({title:pctDecode(d.title||titleOf(url)),text,
+    html:text.split("\n").filter(Boolean).map(l=>"<p>"+esc(l)+"</p>").join("")});}
+ }catch(e){err=e;}
+ /* 2) r.jina.ai 直接（フォールバック） */
  for(let a=0;a<2;a++){try{
    const c=new AbortController(),t=setTimeout(()=>c.abort(),25000);
    const r=await fetch("https://r.jina.ai/"+url,{signal:c.signal,headers:{Accept:"text/plain"}});
    clearTimeout(t);if(!r.ok)throw new Error("HTTP "+r.status);
    const raw=await r.text();if(!raw||raw.trim().length<20)throw new Error("本文を取得できませんでした");
-   const p=parseReader(raw,url),e={title:p.title,text:p.text,html:mdSafe(p.text)};
-   if(readerCache.size>20)readerCache.clear();
-   readerCache.set(url,e);return e;
+   const p=parseReader(raw,url);
+   if(!isReadableText(p.text))throw new Error("本文を読み取れませんでした");
+   return put({title:p.title,text:p.text,html:mdSafe(p.raw)});
   }catch(e){err=e;if(a===0)await new Promise(r=>setTimeout(r,700));}}
  throw err||new Error("取得に失敗しました");}
 async function openReader(tab,url){const art=$("#reader-article");$("#reader-url").textContent=url;
@@ -437,7 +540,10 @@ function toolSolve(explain=false){if(needInput())return;
   const v=evalExpression(src);
   setResult(explain?`式: ${src}\n括弧→べき乗→掛け算・割り算→足し算・引き算の順で計算します。\n答え: ${fmtNum(v)}`:`${src} = ${fmtNum(v)}`);
  }catch(e){setResult(`ローカルでは解けませんでした（${e.message}）。\n下のAI連携から外部AIへ渡すか、設定でAPIキーを入れると自動生成できます。`);}}
-const splitSentences=t=>t.replace(/\n+/g," ").match(/[^。．.!?！？]+[。．.!?！？]?/g)?.map(s=>s.trim()).filter(s=>s.length>3)||[];
+const splitSentences=t=>pctDecode(String(t||"")).replace(/\n+/g," ")
+ .replace(/(\d)\.(\d)/g,"$1\u0001$2") /* 小数点で文を割らない */
+ .match(/[^。．.!?！？]+[。．.!?！？]?/g)?.map(s=>s.replace(/\u0001/g,".").trim())
+ .filter(s=>{if(s.length<=3||s.length>500||/https?:\/\//.test(s))return false;const pct=(s.match(/%[0-9A-Fa-f]{2}/g)||[]).length;if(pct>=1)return false;const read=(s.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g)||[]).length;return read/s.length>0.35;})||[];
 function toolSummarize(){if(needInput())return;const sents=splitSentences(assistInput());
  if(sents.length<=2){setResult("要約するには文章が短すぎます。\n\n"+assistInput());return;}
  const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
@@ -514,6 +620,88 @@ async function callAi(messages){const s=state.settings,c=new AbortController();
 async function runAi(){if(needInput())return;setResult("AIが生成しています…","AI");
  try{setResult(await callAi([{role:"user",content:buildPrompt($("#prompt-action").value)}]),"AI");}
  catch(e){setResult("AI実行に失敗しました："+e.message,"エラー");}}
+
+/* ニュース（Worker /news: Yahoo!ニュース＋BingニュースRSS） */
+let newsCache=null,newsAt=0;
+async function fetchNews(force=false){
+ if(!force&&newsCache&&Date.now()-newsAt<5*60*1000)return newsCache;
+ const base=(proxyBase()||DEFAULT_PROXY).replace(/\/$/,"");
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+ try{const r=await fetch(base+"/news",{signal:c.signal});
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  const d=await r.json();
+  if(!d.items?.length)throw new Error("ニュースを取得できませんでした");
+  newsCache=d;newsAt=Date.now();return d;
+ }finally{clearTimeout(t);}}
+const fmtTime=ts=>{if(!ts)return"";const d=new Date(ts);
+ return d.toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});};
+async function loadHomeNews(){
+ const ul=$("#news-list");if(!ul)return;
+ try{const d=await fetchNews();
+  if(activeTab()?.url!=="about:home")return;
+  ul.innerHTML="";
+  for(const n of d.items.slice(0,10)){const li=document.createElement("li");
+   li.innerHTML=`${esc(n.title)} <span class="nsrc">${esc(n.source||"")} ${esc(fmtTime(n.time))}</span>`;
+   li.onclick=()=>navigate(activeTab(),n.link);ul.appendChild(li);}
+  $("#news-note").textContent="取得元: "+(d.sources||"Yahoo!ニュース／Bingニュース")+"（押すとこの中で開きます）";
+ }catch(e){ul.innerHTML="<li><small>ニュースを取得できませんでした。少し待って開き直してください。</small></li>";}}
+/* ページ文脈 */
+function ctxOn(){return state.settings.ctxOn!==false;}
+function isHomeTab(){const t=activeTab();return !t||t.url==="about:home";}
+function updateContextBar(){
+ const bar=$("#ctx-bar");if(!bar)return;const t=activeTab();
+ const label=$("#ctx-label"),btn=$("#ctx-toggle");
+ btn.textContent=ctxOn()?"文脈ON":"文脈OFF";
+ if(isHomeTab())label.textContent="🏠 ホーム（ニュースと雑談）";
+ else label.textContent="📄 いま見ているページ: "+(t.title||titleOf(t.url))+"（"+hostOf(t.url)+"）";
+ const q=$("#quick-qs");q.innerHTML="";
+ const items=isHomeTab()
+  ?["今日のニュースは？","今日の話題は？","こんにちは","ヘルプ"]
+  :["要約して","要点は？","分かりやすく説明して","キーワードは？","関連を検索して"];
+ for(const s of items){const b=document.createElement("button");b.textContent=s;
+  b.onclick=()=>handleChat(s);q.appendChild(b);}}
+async function pageText(){
+ const t=activeTab();if(!t||t.url.startsWith("about:"))return null;
+ if(readerCache.has(t.url))return readerCache.get(t.url);
+ try{return await fetchReader(t.url);}catch{return null;}}
+function summarizeText(text,k=5){
+ let sents=splitSentences(cleanReaderText(text));
+ const long=sents.filter(s=>s.length>=15);if(long.length>=3)sents=long;
+ if(!sents.length)return "";
+ if(sents.length<=2)return sents.join("\n");
+ const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
+  for(let i=0;i<c.length-1;i++)g.push(c.slice(i,i+2));return g;};
+ sents.forEach(s=>grams(s).forEach(g=>freq.set(g,(freq.get(g)||0)+1)));
+ const scored=sents.map((s,i)=>{const g=grams(s);
+  let sc=g.reduce((n,x)=>n+(freq.get(x)||0),0)/Math.max(g.length,1);
+  sc*=Math.min(1,s.length/50);if(i<5)sc*=1.6-i*0.12;
+  if(/つまり|結論|重要|まとめ|ポイント/.test(s))sc*=1.5;
+  return{s,i,sc};});
+ const n=Math.max(1,Math.min(k,Math.round(sents.length/4)));
+ return [...scored].sort((a,b)=>b.sc-a.sc).slice(0,n).sort((a,b)=>a.i-b.i)
+  .map(p=>"・"+p.s).join("\n");}
+function keywordsOf(text){
+ const freq=new Map();
+ for(const m of cleanReaderText(text).matchAll(/[一-龠]{2,6}|[ァ-ヶー]{3,10}|[A-Za-z][A-Za-z0-9]{2,}/g)){
+  const w=m[0];if(/^(こと|もの|ため|これ|それ|あれ|する|ある|いる|なる|れる|です|ます)$/.test(w))continue;
+  freq.set(w,(freq.get(w)||0)+1);}
+ return [...freq.entries()].filter(([,c])=>c>=2).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([w])=>w);}
+function answerFromPage(q,text){
+ const sents=splitSentences(cleanReaderText(text));
+ const grams=s=>{const g=new Set(),c=s.replace(/[\s、。．.!?！？「」『』（）はがをにのへとでやもか？]/g,"");
+  for(let i=0;i<c.length-1;i++)g.add(c.slice(i,i+2));return g;};
+ const qg=grams(q);if(!qg.size)return null;
+ const scored=sents.map((s,i)=>{const g=grams(s);let hit=0;
+  qg.forEach(x=>{if(g.has(x))hit++;});return{s,i,hit};})
+  .filter(x=>x.hit>=2).sort((a,b)=>b.hit-a.hit).slice(0,3).sort((a,b)=>a.i-b.i);
+ if(!scored.length)return null;
+ return "ページ内の関連箇所だ。\n"+scored.map(x=>"・"+x.s).join("\n");}
+async function newsReply(reply){
+ try{const d=await fetchNews();
+  const items=d.items.slice(0,8);
+  pushChat("assistant","最近のニュースだ（取得元: "+(d.sources||"Yahoo!ニュース／Bingニュース")+"）。見出しを押すとこの中で開く。深掘りしたい話題を言ってくれてもいい。",
+   items.map(n=>({label:n.title+"（"+(n.source||"")+" "+fmtTime(n.time)+"）",url:n.link})));
+ }catch(e){reply("ニュースを取得できなかった（"+(e.message||e)+"）。少し待ってからもう一度聞いてくれ。");}}
 /* チャット */
 function setPanelTab(w){state.panelTab=w==="tools"?"tools":"chat";
  $("#panel-tab-chat").classList.toggle("on",state.panelTab==="chat");
@@ -523,16 +711,20 @@ function setPanelTab(w){state.panelTab=w==="tools"?"tools":"chat";
 function openChat(){togglePanel(true);setPanelTab("chat");setTimeout(()=>$("#chat-input").focus(),50);}
 function renderChat(){const w=$("#chat-messages");w.innerHTML="";
  const msgs=state.chat.length?state.chat.slice(-40):
-  [{role:"assistant",text:"承知した。検索・要約・計算・ブックマークまで指示できる。「ヘルプ」で一覧を出す。"}];
+  [{role:"assistant",text:"承知した。いま見ているページの内容に沿って話せる。ホームでは「今日のニュースは？」と聞いてくれ。「ヘルプ」で一覧を出す。"}];
  for(const m of msgs){const el=document.createElement("div");
   el.className="msg "+(m.role==="user"?"user":"assistant");
   el.innerHTML=`<div class="who">${m.role==="user"?"太田":"ハヤト"}</div>${esc(m.text)}`;
+  if(m.links?.length){const box=document.createElement("div");box.className="mlinks";
+   for(const l of m.links){const b=document.createElement("button");b.textContent=l.label;
+    b.onclick=()=>navigate(activeTab(),l.url);box.appendChild(b);}
+   el.appendChild(box);}
   w.appendChild(el);}
  w.scrollTop=w.scrollHeight;}
-function pushChat(role,text){state.chat.push({role,text:String(text),ts:Date.now()});
+function pushChat(role,text,links){state.chat.push({role,text:String(text),ts:Date.now(),...(links?{links}:{})});
  state.chat=state.chat.slice(-60);save();renderChat();}
 const CHAT_HELP=["できること:","・「〜を検索して」→この中で検索","・URLやサイト名→開く",
- "・「要約して」→現在のページを要約","・「リーダーで読む」","・「プロキシ設定」",
+ "・「要約して」「要点は？」→いま見ているページの内容で回答","・「今日のニュースは？」→最近のニュース（Yahoo!ニュース／Bingニュース）","・「リーダーで読む」","・「プロキシ設定」",
  "・「12*8+4」「3x+5=20」→計算","・「ブックマークして」","・「新しいタブ」「コマンド」",
  "・「ダークにして」「ライトにして」","・「翻訳して: 〜」",
  "APIキーを設定すると自由な質問にも答える。"].join("\n");
@@ -540,11 +732,34 @@ async function handleChat(text){const q=text.trim();if(!q)return;
  pushChat("user",q);const reply=t=>pushChat("assistant",t),tab=activeTab();let m;
  try{
   if(/^(ヘルプ|help|できること|使い方)$/i.test(q))return reply(CHAT_HELP);
+  if(/ニュース|今日の話題|最近の話題|何かあった/.test(q)&&!/(検索して|調べて)$/.test(q))
+   return newsReply(reply);
+  if(/^(こんにちは|こんばんは|おはよう|やあ|ども|ハロー|hello|hi)[！!。\s]*$/i.test(q)){
+   const h=new Date().getHours();
+   const g=h<11?"おはよう":h<18?"こんにちは":"こんばんは";
+   return reply(g+"、太田。"+(isHomeTab()?"「今日のニュースは？」で最近の見出しを出す。気になる話題があれば検索もする。":"いま見ているページについて聞いてくれ。要約・要点・説明ができる。"));}
+  if(/ありがとう|助かった|サンキュー/.test(q))return reply("承知した。また何かあれば指示してくれ。");
+  if(/^(元気|調子は|どうしてた)/.test(q))return reply("問題ない。任務に就いている。"+(isHomeTab()?"ニュースでも見るか？「今日のニュースは？」で出す。":"このページ、要約しようか？"));
+  if(/何時|今日は何日|日付/.test(q)){
+   const d=new Date();
+   return reply("いまは"+d.toLocaleString("ja-JP",{month:"long",day:"numeric",weekday:"long",hour:"2-digit",minute:"2-digit"})+"だ。");}
+
   if(m=q.match(/^(.+?)(を|について)?(検索して|調べて|ググって)$/)){
    openSearch(m[1].trim());return reply(`「${m[1].trim()}」を検索した。結果は左の画面だ。`);}
-  if(/^(このページを)?(要約して|要約)$/.test(q)){reply("本文を取得して要約する。少し待て。");
-   const e=await summarizePage();setPanelTab("chat");
-   return reply(e?"要約した。\n"+$("#assist-result").textContent:"本文を取得できなかった。コピーして貼ってくれれば要約する。");}
+  if(/^(このページを)?(要約して|要約|要点は？?|ポイントは？?|分かりやすく説明して|説明して|キーワードは？?|関連を検索して)$/.test(q)){
+   if(isHomeTab())return newsReply(reply);
+   if(/関連を検索/.test(q)){const kw=tab.title||titleOf(tab.url);
+    openSearch(kw);return reply("「"+kw+"」で関連を検索した（取得元はBing等）。");}
+   reply("本文を取得している。少し待て。");
+   const e=ctxOn()?await pageText():null;
+   state.chat=state.chat.filter(c=>c.text!=="本文を取得している。少し待て。");
+   if(!e)return reply("本文を取得できなかった。タイトルは「"+(tab.title||titleOf(tab.url))+"」（"+hostOf(tab.url)+"）だ。本文をコピーしてツールに貼るか、リーダーで読んでみてくれ。");
+   if(/キーワード/.test(q)){const kw=keywordsOf(e.text);
+    return reply(kw.length?"キーワード: "+kw.join("、"):"キーワードを抽出できなかった。");}
+   if(/分かりやすく|説明/.test(q))
+    return reply("「"+e.title+"」の内容だ。\n"+summarizeText(e.text,4)+"\n\n※本文からの抽出だ。詳しく聞きたい点を言ってくれれば、関連箇所を探す。");
+   const sm=summarizeText(e.text,5);
+   return reply(sm?"要約した（「"+e.title+"」）。\n"+sm+"\n\n※抽出型のローカル要約だ。":"本文を読み取れなかった。タイトルは「"+e.title+"」だ。リーダーで読んでみてくれ。");}
   if(/プロキシ|サイト内で開|この中で開けるように/.test(q)){openProxySetup();
    return reply("プロキシは組み込み済みだ。表示を拒否するサイトも自動でこの中で開く。自分専用に変える場合だけ設定してくれ。");}
   if(/リーダー/.test(q)&&/(読|開|表示|して)/.test(q)){toggleReader(true);return reply("リーダーで本文を表示した。");}
@@ -568,9 +783,23 @@ async function handleChat(text){const q=text.trim();if(!q)return;
   if(m=q.match(/^(.+?)(を開いて|を見せて)$/)){handleInput(m[1].trim());return reply(`「${m[1].trim()}」を開いた。`);}
   if(state.settings.apiKey){reply("考えている…");
    const hist=state.chat.slice(-12).map(c=>({role:c.role==="user"?"user":"assistant",content:c.text}));
-   let ctx="";if(tab&&readerCache.has(tab.url))ctx="\n\n[現在のページ本文（抜粋）]\n"+readerCache.get(tab.url).text.slice(0,6000);
-   const ans=await callAi([{role:"system",content:"あなたはハヤト。簡潔で冷静、任務・報告中心の口調で日本語で答える。"+ctx},...hist]);
+   let ctx="";
+   if(ctxOn()&&!isHomeTab()){const e=await pageText();
+    ctx="\n\n[いま見ているページ]\nタイトル: "+(tab.title||titleOf(tab.url))+"\nURL: "+tab.url+
+     (e?"\n本文（抜粋）:\n"+e.text.slice(0,6000):"\n（本文は取得できなかった）");}
+   else if(ctxOn()&&isHomeTab()){try{const d=await fetchNews();
+     ctx="\n\n[最近のニュース見出し（取得元: "+(d.sources||"")+"）]\n"+
+      d.items.slice(0,10).map(n=>"- "+n.title+"（"+(n.source||"")+"）").join("\n");}catch{}}
+   const ans=await callAi([{role:"system",content:"あなたはハヤト。簡潔で冷静、任務・報告中心の口調で日本語で答える。文脈がある場合はそれに沿って答え、文脈に無いことは推測と明示する。"+ctx},...hist]);
    state.chat=state.chat.filter(c=>c.text!=="考えている…");return reply(ans);}
+  if(ctxOn()&&!isHomeTab()&&/[？?]|とは|なぜ|どう|何|いつ|どこ|誰|教えて/.test(q)){
+   const e=await pageText();
+   if(e){const a=answerFromPage(q,e.text);
+    if(a)return reply(a+"\n\n※本文からの抽出だ。自由な会話には設定でAPIキーを入れてくれ。");
+    const sm=summarizeText(e.text,3);return reply(sm?"ページ内に直接の答えが見当たらなかった。要点はこうだ。\n"+sm:"ページ内に直接の答えが見当たらなかった。");}
+   return reply("本文を取得できなかったので、このページの内容には答えられない。タイトルは「"+(tab.title||titleOf(tab.url))+"」だ。");}
+  if(isHomeTab()&&/[？?]|とは|なぜ|どう|教えて/.test(q))
+   return reply("その質問はローカルでは答えられない。「〜を検索して」と言ってくれればこの中で調べる。ニュースなら「今日のニュースは？」だ。自由な会話には設定でAPIキーを入れてくれ。");
   return reply("その指示はローカルでは処理できない。\n・検索は「〜を検索して」\n・計算は式をそのまま\n・一覧は「ヘルプ」\n自由な質問には設定でAPIキーを入れてくれ。");
  }catch(e){return reply("処理に失敗した："+(e.message||e));}}
 /* コマンドパレット */
@@ -641,11 +870,11 @@ function bindSettings(){const s=()=>state.settings;
  $("#set-search-engine").onchange=e=>{s().searchEngine=e.target.value;save();toast("検索エンジンを変更しました");};
  $("#set-panel-side").onchange=e=>{s().panelSide=e.target.value;save();applySettings();};
  $("#set-proxy-enabled").onchange=e=>{s().proxyEnabled=e.target.checked;save();syncSettings();
-  const t=activeTab();if(t){$("#page-frame").dataset.cur="";showTab(t);}};
+  const t=activeTab();if(t){activeFrame().dataset.cur="";showTab(t);}};
  $("#proxy-save").onclick=async()=>{const v=$("#set-proxy-url").value.trim();
   if(!v){s().proxyUrl="";s().proxyEnabled=true;save();syncSettings();
    $("#proxy-status").textContent="組み込みプロキシに戻しました。";
-   const t=activeTab();if(t){$("#page-frame").dataset.cur="";showTab(t);}return;}
+   const t=activeTab();if(t){activeFrame().dataset.cur="";showTab(t);}return;}
   await saveProxyFrom($("#set-proxy-url"),$("#proxy-status"));};
  $("#proxy-test").onclick=async()=>{$("#proxy-status").textContent="接続テスト中…";
   try{await testProxy($("#set-proxy-url").value);$("#proxy-status").textContent="接続できました ✓";}
@@ -702,16 +931,16 @@ function bindEvents(){
   if(isNative()){toast("アプリ版は直接接続なのでプロキシは不要です");return;}
   if(!proxyBase()){state.settings.proxyEnabled=true;save();syncSettings();}
   const on=shouldProxy(t,t.url);
-  t.forceProxy=!on;t.proxyOff=on;save();$("#page-frame").dataset.cur="";showTab(t);
+  t.forceProxy=!on;t.proxyOff=on;save();activeFrame().dataset.cur="";showTab(t);
   toast(on?"プロキシを切りました":"🛰 プロキシ表示にしました");};
  $("#proxy-off").onclick=()=>$("#proxy-btn").click();
  $("#proxy-reader").onclick=()=>toggleReader(true);
  $("#proxy-external").onclick=()=>openExternal(activeTab()?.url);
  $("#blocked-proxy").onclick=()=>{const t=activeTab();if(!t)return;
   state.settings.proxyEnabled=true;t.proxyOff=false;t.forceProxy=true;t.tryHard=true;save();
-  $("#page-frame").dataset.cur="";showTab(t);};
+  activeFrame().dataset.cur="";showTab(t);};
  $("#fail-retry").onclick=()=>{hideFail();const t=activeTab();if(!t)return;
-  pageView().dataset.cur="";showTab(t);};
+  activeFrame().dataset.cur="";showTab(t);};
  $("#fail-external").onclick=()=>openExternal(activeTab()?.url);
  $("#fail-reader").onclick=()=>{hideFail();toggleReader(true);};
  $("#ipad-how-btn").onclick=()=>{$("#settings-overlay").classList.add("hidden");
@@ -749,6 +978,7 @@ function bindEvents(){
  $("#panel-tab-tools").onclick=()=>setPanelTab("tools");
  $("#chat-form").onsubmit=e=>{e.preventDefault();const v=$("#chat-input").value;
   $("#chat-input").value="";handleChat(v);};
+ $("#ctx-toggle").onclick=()=>{state.settings.ctxOn=!ctxOn();save();updateContextBar();toast(ctxOn()?"ページ文脈をONにした":"ページ文脈をOFFにした");};
  $("#chat-clear").onclick=()=>{state.chat=[];save();renderChat();};
  $("#home-search-form").onsubmit=e=>{e.preventDefault();handleInput($("#home-search").value);};
  $$(".qa [data-qa]").forEach(b=>b.onclick=()=>{
@@ -884,7 +1114,14 @@ function bindNative(){
  const isIOS=/iPad|iPhone/.test(navigator.userAgent)||
   (navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
  const standalone=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
- if(isIOS&&!standalone&&!isCapacitor())$("#ipad-install-btn")?.classList.remove("hidden");
+ if(isIOS&&!standalone&&!isCapacitor()){
+  $("#ipad-install-btn")?.classList.remove("hidden");
+  if(!state.settings.ipadHintDismissed)$("#ipad-banner")?.classList.remove("hidden");}
+ $("#ipad-banner-how")?.addEventListener("click",()=>$("#help-overlay").classList.remove("hidden"));
+ $("#ipad-banner-close")?.addEventListener("click",()=>{
+  state.settings.ipadHintDismissed=true;save();
+  $("#ipad-banner")?.classList.add("hidden");});
+ if(isNative()){$("#dl-card")?.classList.add("hidden");$("#ipad-dl-card")?.classList.add("hidden");} // アプリ版ではダウンロード案内は不要
 }
 function init(){
  for(const t of state.tabs){if(!Array.isArray(t.history)||!t.history.length)t.history=[t.url];
@@ -892,13 +1129,13 @@ function init(){
   if(t.viewMode!=="reader")t.viewMode="web";}
  if(!state.tabs.length)state.tabs=[{id:uid(),url:"about:home",history:["about:home"],hIndex:0}];
  if(!state.tabs.some(t=>t.id===state.activeTabId))state.activeTabId=state.tabs[0].id;
- applySettings();bindEvents();bindSettings();fillUnits();bindFind();bindNative();
- $("#page-frame").addEventListener("load",()=>{endLoad();clearTimeout(failTimer);});
+ if(matchMedia("(pointer:coarse)").matches&&innerWidth<=1180)state.settings.panelOpen=false;
+ applySettings();bindEvents();bindSettings();bindFind();bindNative();
+ if(state.settings.panelOpen){renderChat();setPanelTab(state.panelTab||"chat");}
  try{const pb=proxyBase();if(pb){const l=document.createElement("link");
   l.rel="preconnect";l.href=new URL(pb).origin;document.head.appendChild(l);}}catch{}
- renderTabs();renderBookmarkBar();renderChat();setPanelTab(state.panelTab||"chat");
+ renderTabs();renderBookmarkBar();
  tickClock();setInterval(tickClock,20000);
- const frame=$("#page-frame");frame.dataset.cur="";frame.removeAttribute("src");
  const wv=$("#page-webview");if(wv)wv.dataset.cur="";
  showTab(activeTab());
  if("serviceWorker" in navigator&&location.protocol.startsWith("http")&&!isNative())

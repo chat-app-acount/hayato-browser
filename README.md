@@ -24,9 +24,12 @@ zipを解凍して中の `Hayato Browser.exe` を実行してください（イ�
 2. 共有ボタン（□↑）→「ホーム画面に追加」
 3. ホーム画面のアイコンから全画面アプリとして起動
 
-**方法2: ネイティブアプリ版（`ios-app/`）**
-Capacitor + WKWebView の本物のiPadアプリプロジェクトです。直接接続なので
-ChatGPTなども開けます。ビルドにはMacとXcodeが必要です（下記）。
+**方法2: ネイティブアプリ版（`ios-app/`・無料サイドロード）**
+Capacitor + WKWebView の本物のiPadアプリです。直接接続なので
+ChatGPTなども開けます。未署名IPAをGitHub Actionsでビルドし、
+SideStoreで本人の無料Apple ID署名をして入れます（初回のみWindows経由、
+以後はiPad単体で自動リフレッシュ）。手順は
+[docs/sidestore-guide.md](docs/sidestore-guide.md) を参照してください。
 
 ### 🌐 Web版 / PWA
 ブラウザで公開URLを開くだけ。対応ブラウザでは「アプリを入れる」から
@@ -95,12 +98,15 @@ npm install
 npm run sync       # Web版を www/ へ同期して cap sync
 npm run open       # Xcodeで開く
 ```
-- **自分のiPadに入れる（無料）**：Mac + Xcodeで開き、無料のApple IDで
-  署名して実機へインストールできます（7日ごとに再署名が必要）
+- **自分のiPadに入れる（無料）**：GitHub Actions
+  （`.github/workflows/ios.yml`）で未署名IPAをビルドし、SideStoreで
+  無料Apple ID署名をして入れます。手順は
+  [docs/sidestore-guide.md](docs/sidestore-guide.md)（7日ごとの署名更新は
+  ショートカット自動化で自動化）。Mac + Xcodeで直接入れる方法も可能です
 - **TestFlight / App Store**：Apple Developer Program（有料）への登録と
   署名証明書・プロビジョニングプロファイルが必要です
-- 署名済みIPAはMacと証明書なしでは作れません。プロジェクト自体は
-  ビルド可能な状態で用意してあります
+- 未署名IPAはGitHub Actions（macosランナー）で作れます。署名は
+  SideStoreが本人のApple IDで行います
 - ページ表示はカスタムプラグイン
   `ios/App/App/HayatoWebViewPlugin.swift`（WKWebView直接接続）が担当します
 

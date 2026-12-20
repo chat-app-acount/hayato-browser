@@ -1121,7 +1121,7 @@ function bindNative(){
  $("#ipad-banner-close")?.addEventListener("click",()=>{
   state.settings.ipadHintDismissed=true;save();
   $("#ipad-banner")?.classList.add("hidden");});
- if(isNative())$("#dl-card")?.classList.add("hidden"); // アプリ版ではダウンロード案内は不要
+ if(isNative()){$("#dl-card")?.classList.add("hidden");$("#ipad-dl-card")?.classList.add("hidden");} // アプリ版ではダウンロード案内は不要
 }
 function init(){
  for(const t of state.tabs){if(!Array.isArray(t.history)||!t.history.length)t.history=[t.url];

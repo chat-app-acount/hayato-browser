@@ -1,0 +1,20 @@
+{
+ "name": "Hayato Browser",
+ "short_name": "Hayato",
+ "description": "軽量ブラウザ。検索・サイト表示・リーダー・ハヤトチャット内蔵。",
+ "lang": "ja",
+ "start_url": "./index.html",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#10141c",
+ "theme_color": "#10141c",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml",
+   "purpose": "any maskable"
+  }
+ ]
+}

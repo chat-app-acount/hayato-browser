@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.8.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.8.1 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -384,11 +384,38 @@ function renderDrawer(){const q=$("#drawer-search").value.trim().toLowerCase();
   list.appendChild(el);}}
 /* リーダー */
 const readerCache=new Map();
+/* %E3%83%88…形式（URLエンコード済み日本語）を復号する。途中から切れた列でも壊れない */
+function pctDecode(s){return String(s||"").replace(/(?:%[0-9A-Fa-f]{2})+/g,m=>{
+ try{return decodeURIComponent(m);}catch{
+  const bytes=Uint8Array.from(m.match(/%[0-9A-Fa-f]{2}/g).map(h=>parseInt(h.slice(1),16)));
+  return new TextDecoder("utf-8").decode(bytes).replace(/�+/g,"");}});}
+/* Markdown本文→読めるプレーン文。リンクURL（%XXだらけ）や画像・脚注を落としてから復号 */
+function cleanReaderText(md){
+ let t=String(md||"");
+ t=t.replace(/!\[[^\]]*\]\([^)]*\)/g," ")                 /* 画像 */
+    .replace(/\[([^\]]+)\]\([^)]*\)/g,"$1")              /* リンクは表示文だけ残す */
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g,"$1")             /* 参照リンク */
+    .replace(/\[\^[^\]]*\]/g,"").replace(/\[\d+\]/g,"")  /* 脚注・出典番号 */
+    .replace(/https?:\/\/\S+/g," ")                      /* 裸のURL */
+    .replace(/<[^>]+>/g," ")                             /* HTMLタグ */
+    .replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g,m=>({"&amp;":"&","&lt;":"<","&gt;":">","&quot;":'"',"&#39;":"'","&nbsp;":" "}[m]))
+    .replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(+n));
+ t=pctDecode(t);
+ const lines=t.split("\n").map(l=>l.replace(/^\s{0,3}#{1,6}\s*/,"").replace(/^\s*[-*+>]\s+/,"")
+   .replace(/[*_`~]/g,"").replace(/^=+\s*/,"").replace(/\s*=+$/,"").replace(/\s+/g," ").trim())
+  .filter(l=>l.length>1&&!/^[|\-=:・\s]+$/.test(l)&&!/(?:%[0-9A-Fa-f]{2}){4,}/.test(l));
+ return lines.join("\n").trim();}
+/* 復号後も読めない文字列ならfalse（呼び出し側でタイトル文脈へフォールバック） */
+function isReadableText(t){const s=String(t||"");if(s.length<30)return false;
+ const pct=(s.match(/%[0-9A-Fa-f]{2}/g)||[]).length;
+ if(pct*3/s.length>0.02)return false;
+ const read=(s.match(/[ぁ-んァ-ヶ一-龠A-Za-z0-9]/g)||[]).length;
+ return read/s.length>0.25;}
 function parseReader(raw,url){let title=titleOf(url),body=String(raw||"");
- const m=body.match(/^Title:\s*(.+)$/m);if(m)title=m[1].trim();
+ const m=body.match(/^Title:\s*(.+)$/m);if(m)title=pctDecode(m[1].trim());
  const i=body.indexOf("Markdown Content:");
  body=i>=0?body.slice(i+17):body.replace(/^(Title|URL Source|Published Time):.*$/gm,"");
- return{title,text:body.trim()};}
+ return{title,text:cleanReaderText(body),raw:body.trim()};}
 function mdSafe(md){const out=[];let list=false,code=false;
  const inl=t=>esc(t)
   .replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,'<img alt="$1" src="$2" loading="lazy">')
@@ -412,7 +439,9 @@ async function fetchReader(url){if(readerCache.has(url))return readerCache.get(u
    const r=await fetch("https://r.jina.ai/"+url,{signal:c.signal,headers:{Accept:"text/plain"}});
    clearTimeout(t);if(!r.ok)throw new Error("HTTP "+r.status);
    const raw=await r.text();if(!raw||raw.trim().length<20)throw new Error("本文を取得できませんでした");
-   const p=parseReader(raw,url),e={title:p.title,text:p.text,html:mdSafe(p.text)};
+   const p=parseReader(raw,url);
+   if(!isReadableText(p.text))throw new Error("本文を読み取れませんでした");
+   const e={title:p.title,text:p.text,html:mdSafe(p.raw)};
    if(readerCache.size>20)readerCache.clear();
    readerCache.set(url,e);return e;
   }catch(e){err=e;if(a===0)await new Promise(r=>setTimeout(r,700));}}
@@ -483,7 +512,10 @@ function toolSolve(explain=false){if(needInput())return;
   const v=evalExpression(src);
   setResult(explain?`式: ${src}\n括弧→べき乗→掛け算・割り算→足し算・引き算の順で計算します。\n答え: ${fmtNum(v)}`:`${src} = ${fmtNum(v)}`);
  }catch(e){setResult(`ローカルでは解けませんでした（${e.message}）。\n下のAI連携から外部AIへ渡すか、設定でAPIキーを入れると自動生成できます。`);}}
-const splitSentences=t=>t.replace(/\n+/g," ").match(/[^。．.!?！？]+[。．.!?！？]?/g)?.map(s=>s.trim()).filter(s=>s.length>3)||[];
+const splitSentences=t=>pctDecode(String(t||"")).replace(/\n+/g," ")
+ .replace(/(\d)\.(\d)/g,"$1\u0001$2") /* 小数点で文を割らない */
+ .match(/[^。．.!?！？]+[。．.!?！？]?/g)?.map(s=>s.replace(/\u0001/g,".").trim())
+ .filter(s=>s.length>3&&s.length<=500&&!/(?:%[0-9A-Fa-f]{2}){3,}/.test(s)&&!/https?:\/\//.test(s))||[];
 function toolSummarize(){if(needInput())return;const sents=splitSentences(assistInput());
  if(sents.length<=2){setResult("要約するには文章が短すぎます。\n\n"+assistInput());return;}
  const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
@@ -605,26 +637,28 @@ async function pageText(){
  if(readerCache.has(t.url))return readerCache.get(t.url);
  try{return await fetchReader(t.url);}catch{return null;}}
 function summarizeText(text,k=5){
- const sents=splitSentences(String(text||"").replace(/[#>*`\-]{1,3}\s/g," "));
+ let sents=splitSentences(cleanReaderText(text));
+ const long=sents.filter(s=>s.length>=15);if(long.length>=3)sents=long;
  if(sents.length<=2)return sents.join("\n");
  const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
   for(let i=0;i<c.length-1;i++)g.push(c.slice(i,i+2));return g;};
  sents.forEach(s=>grams(s).forEach(g=>freq.set(g,(freq.get(g)||0)+1)));
  const scored=sents.map((s,i)=>{const g=grams(s);
   let sc=g.reduce((n,x)=>n+(freq.get(x)||0),0)/Math.max(g.length,1);
-  if(i===0)sc*=1.4;if(/つまり|結論|重要|まとめ|ポイント/.test(s))sc*=1.5;
+  sc*=Math.min(1,s.length/50);if(i<5)sc*=1.6-i*0.12;
+  if(/つまり|結論|重要|まとめ|ポイント/.test(s))sc*=1.5;
   return{s,i,sc};});
  const n=Math.max(1,Math.min(k,Math.round(sents.length/4)));
  return [...scored].sort((a,b)=>b.sc-a.sc).slice(0,n).sort((a,b)=>a.i-b.i)
   .map(p=>"・"+p.s).join("\n");}
 function keywordsOf(text){
  const freq=new Map();
- for(const m of String(text||"").matchAll(/[一-龠]{2,6}|[ァ-ヶー]{3,10}|[A-Za-z][A-Za-z0-9]{2,}/g)){
+ for(const m of cleanReaderText(text).matchAll(/[一-龠]{2,6}|[ァ-ヶー]{3,10}|[A-Za-z][A-Za-z0-9]{2,}/g)){
   const w=m[0];if(/^(こと|もの|ため|これ|それ|あれ|する|ある|いる|なる|れる|です|ます)$/.test(w))continue;
   freq.set(w,(freq.get(w)||0)+1);}
  return [...freq.entries()].filter(([,c])=>c>=2).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([w])=>w);}
 function answerFromPage(q,text){
- const sents=splitSentences(text);
+ const sents=splitSentences(cleanReaderText(text));
  const grams=s=>{const g=new Set(),c=s.replace(/[\s、。．.!?！？「」『』（）はがをにのへとでやもか？]/g,"");
   for(let i=0;i<c.length-1;i++)g.add(c.slice(i,i+2));return g;};
  const qg=grams(q);if(!qg.size)return null;

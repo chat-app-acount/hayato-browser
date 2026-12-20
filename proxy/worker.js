@@ -1012,7 +1012,7 @@ async function handle(request) {
     const clen = Number(upstream.headers.get("Content-Length") || 0);
     if (wantsHtml && request.method === "GET" && clen > 0 && clen < 9000) {
       const html = await upstream.text();
-      if (/captcha|are you a robot|access denied|アクセス制限|bot detection|verify you are human/i.test(html) ||
+      if (/captcha|are you a robot|access denied|アクセス制限|bot detection|verify you are human|Reference\s+#\d/i.test(html) ||
           upstream.status === 202) {
         return new Response(blockedNoticeHtml(finalUrl, upstream.status, base),
           { status: 200, headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }) });

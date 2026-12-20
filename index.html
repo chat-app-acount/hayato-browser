@@ -2,8 +2,8 @@
 <html lang="ja"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Hayato Browser v2.6.1</title>
-<meta name="description" content="軽量ブラウザ風アプリ v2.6.1。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
+<title>Hayato Browser v2.6.2</title>
+<meta name="description" content="軽量ブラウザ風アプリ v2.6.2。検索・サイト表示・リーダー・ハヤトチャットをこの中で。">
 <meta name="theme-color" content="#10141c">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -24,7 +24,7 @@
 <div id="app">
  <div id="tabbar"><div id="tabs" role="tablist" aria-label="タブ"></div>
   <button id="new-tab-btn" class="ib" title="新しいタブ (Ctrl+T)">＋</button><span class="sp"></span>
-  <span class="badge">v2.6.1</span>
+  <span class="badge">v2.6.2</span>
   <button id="palette-btn" class="ib" title="コマンド (Ctrl+K)">⌘</button>
   <button id="help-btn" class="ib" title="ヘルプ">？</button></div>
  <div id="toolbar">
@@ -69,16 +69,17 @@
      <h2>💻 Windows版アプリ</h2>
      <p>ChatGPTなどWeb版で開けないサイトも、そのまま中で開けます。ログインも保持されます。</p>
      <a id="win-download" class="pri dlbtn" href="https://github.com/chat-app-acount/hayato-browser/releases/latest/download/HayatoBrowser-2.6.0-Windows-Portable.zip">💻 Windows版をダウンロード（約111MB）</a>
+     <a id="release-page" class="pri ghost dlbtn" href="https://github.com/chat-app-acount/hayato-browser/releases/tag/v2.6.0" target="_blank" rel="noopener">📦 配布ページを開く</a>
      <ol class="dlsteps">
       <li>ダウンロードしたzipを解凍する</li>
       <li>中の <code>Hayato Browser.exe</code> を実行する</li>
       <li>警告が出たら「詳細情報」→「実行」を押す</li>
      </ol>
-     <p class="hint">うまくダウンロードできないときは <a href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">リリース一覧</a> から入手してください。</p>
+     <p class="hint">配布ページには入手方法と注意事項をまとめています。うまくダウンロードできないときは <a href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">リリース一覧</a> から入手してください。</p>
     </section>
     <h2>ショートカット</h2><div id="shortcut-grid"></div>
     <h2>最近の履歴</h2><ul id="home-history" class="links"></ul>
-    <p class="foot">Hayato Browser v2.6.1 軽量版 — 検索もサイトもこの中で。</p>
+    <p class="foot">Hayato Browser v2.6.2 軽量版 — 検索もサイトもこの中で。</p>
    </div></div>
    <div id="web-view" class="view hidden">
     <div id="proxy-bar" class="hidden"><span id="proxy-bar-label">🛰 プロキシ表示中</span>
@@ -189,7 +190,7 @@
 </div>
 
 <div id="settings-overlay" class="overlay hidden" role="dialog" aria-label="設定">
- <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.6.1</span>
+ <div class="modal"><div class="mhead"><strong>⚙ 設定</strong><span class="badge">v2.6.2</span>
   <button id="settings-close" class="ib">✕</button></div>
  <div class="mbody">
   <label class="field">表示<select id="set-theme">
@@ -223,6 +224,7 @@
   <hr><h3>💻 デスクトップ版 / 📱 iPad</h3>
   <p class="hint" id="desktop-hint">Windows版は本物のブラウザとして動くため、ChatGPTなどプロキシを弾くサイトもそのまま開けます。iPadは「共有 → ホーム画面に追加」でアプリとして使えます。</p>
   <div class="row wrap"><a id="settings-win-download" class="pri sm" href="https://github.com/chat-app-acount/hayato-browser/releases/latest/download/HayatoBrowser-2.6.0-Windows-Portable.zip">💻 Windows版をダウンロード（約111MB）</a>
+   <a id="settings-release-page" class="pri sm ghost" href="https://github.com/chat-app-acount/hayato-browser/releases/tag/v2.6.0" target="_blank" rel="noopener">📦 配布ページ</a>
    <button id="ipad-how-btn" class="tb">iPadへの入れ方</button></div>
   <p class="hint">zipを解凍して <code>Hayato Browser.exe</code> を実行してください。警告が出たら「詳細情報」→「実行」です。うまくいかないときは <a href="https://github.com/chat-app-acount/hayato-browser/releases" target="_blank" rel="noopener">リリース一覧</a> から入手してください。</p>
   <hr><h3>💾 データ</h3>

@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.6.1 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.6.2 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

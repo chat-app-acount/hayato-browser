@@ -911,9 +911,91 @@ export function blockedNoticeHtml(targetUrl, status, base) {
     `<script>try{if(window.parent!==window)window.parent.postMessage({hayatoNav:${JSON.stringify(String(targetUrl))},title:document.title},"*");}catch(e){}<\/script>` +
     `</body></html>`;
 }
+
+/* 最近のニュース GET /news
+   Yahoo!ニュース（トピックスRSS）とBingニュースRSSを取得して整形。
+   取得元はレスポンスに明示。5分キャッシュ。 */
+function decodeXml(s) {
+  return String(s || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&")
+    .replace(/<[^>]+>/g, "").trim();
+}
+function parseRss(xml, feedSource) {
+  const items = [];
+  for (const m of String(xml || "").matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const b = m[1];
+    const pick = (tag) => {
+      const mm = b.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">"));
+      return mm ? decodeXml(mm[1]) : "";
+    };
+    let link = pick("link");
+    // Bingニュースのリンクは apiclick 経由。実URLを取り出す
+    try {
+      const u = new URL(link);
+      const real = u.searchParams.get("url");
+      if (real && /^https?:/i.test(real)) link = real;
+    } catch {}
+    const title = pick("title");
+    if (!title || !/^https?:/i.test(link)) continue;
+    const t = Date.parse(pick("pubDate"));
+    items.push({
+      title,
+      link,
+      source: pick("News:Source") || feedSource,
+      time: Number.isFinite(t) ? t : null,
+      desc: pick("description").slice(0, 200),
+    });
+  }
+  return items;
+}
+async function fetchFeed(url, feedSource) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 8000);
+  try {
+    const r = await fetch(url, {
+      signal: c.signal,
+      headers: { "User-Agent": BROWSER_UA, "Accept-Language": "ja,en;q=0.8" },
+      cf: { cacheEverything: true, cacheTtl: 300 },
+    });
+    if (!r.ok) return [];
+    return parseRss(await r.text(), feedSource);
+  } catch { return []; } finally { clearTimeout(t); }
+}
+async function handleNews() {
+  const [yahoo, bing] = await Promise.all([
+    fetchFeed("https://news.yahoo.co.jp/rss/topics/top-picks.xml", "Yahoo!ニュース"),
+    fetchFeed("https://www.bing.com/news/search?q=" + encodeURIComponent("ニュース") +
+      "&format=rss&setlang=ja&cc=JP", "Bingニュース"),
+  ]);
+  const seen = new Set(), items = [];
+  // Yahoo!を優先し、Bingで補う。タイトル重複は除く
+  for (const it of [...yahoo, ...bing]) {
+    const key = it.title.replace(/\s+/g, "");
+    if (seen.has(key)) continue;
+    seen.add(key); items.push(it);
+  }
+  items.sort((a, b) => (b.time || 0) - (a.time || 0));
+  const sources = [yahoo.length ? "Yahoo!ニュース" : "", bing.length ? "Bingニュース" : ""]
+    .filter(Boolean).join("／");
+  return new Response(JSON.stringify({
+    sources: sources || "取得失敗",
+    fetchedAt: Date.now(),
+    items: items.slice(0, 20),
+  }), {
+    status: items.length ? 200 : 502,
+    headers: corsHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": items.length ? "public, max-age=300" : "no-store",
+    }),
+  });
+}
+
 async function handle(request) {
   const reqUrl = new URL(request.url);
   if (reqUrl.pathname === "/health") return textResponse("ok");
+  if (reqUrl.pathname === "/news") return handleNews();
   if (reqUrl.pathname === "/search") return handleSearch(reqUrl);
   if (reqUrl.pathname === "/youtube") return handleYoutube(reqUrl);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders() });

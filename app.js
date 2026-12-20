@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.7.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.8.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -30,7 +30,7 @@ function hardBlocked(url){if(!url||isNative())return false;
 const SHORTCUTS=[["YouTube","https://www.youtube.com/","#e62117"],["Wikipedia","https://ja.wikipedia.org/","#5b6b85"],["GitHub","https://github.com/","#24292f"],["ChatGPT","https://chatgpt.com/","#10a37f"],["Claude","https://claude.ai/","#d97757"],["Monica","https://monica.im/","#6c5ce7"],["天気","https://weathernews.jp/","#0284c7"],["地図","https://www.openstreetmap.org/","#7bc47f"]];
 function defaults(){return{
  settings:{themeMode:"dark",searchEngine:"google",panelSide:"right",panelOpen:innerWidth>900,
-  proxyEnabled:true,proxyUrl:"",apiKey:"",apiEndpoint:"https://api.openai.com/v1",apiModel:"gpt-4o-mini"},
+  proxyEnabled:true,proxyUrl:"",ctxOn:true,apiKey:"",apiEndpoint:"https://api.openai.com/v1",apiModel:"gpt-4o-mini"},
  tabs:[],activeTabId:null,panelTab:"chat",chat:[],
  bookmarks:SHORTCUTS.slice(0,3).map(([title,url])=>({id:uid(),title,url})),
  history:[],shortcuts:SHORTCUTS.map(([name,url,color])=>({id:uid(),name,url,color}))};}
@@ -193,6 +193,7 @@ function showTab(tab){if(!tab)return;hideSuggest();const url=tab.url;
  $("#reader-view").classList.toggle("hidden",!reader);
  $("#web-view").classList.toggle("hidden",home||reader);
  if(home||reader){if(isCapacitor())capPlugin().hide().catch(()=>{});}
+ updateContextBar();
  if(home){endLoad();renderHome();return;}
  if(reader){endLoad();openReader(tab,url);return;}
  loadPage(tab,url);}
@@ -301,7 +302,7 @@ function navigate(tab,url,push=true){if(!tab||!url)return;
  if(/^https?:/i.test(url)){state.history=[{url,title:titleOf(url),ts:Date.now()},
   ...state.history.filter(h=>h.url!==url)].slice(0,200);}
  save();renderTabs();showTab(tab);}
-function syncNav(url,title){const t=activeTab();if(!t||!/^https?:/i.test(url||""))return;
+function syncNav(url,title){const t=activeTab();setTimeout(updateContextBar,0);if(!t||!/^https?:/i.test(url||""))return;
  if(title)t.title=title;
  if(t.url!==url){
   if(t.history[t.hIndex-1]===url)t.hIndex--;
@@ -346,7 +347,8 @@ function renderHome(){const g=$("#shortcut-grid");g.innerHTML="";
  for(const h of state.history.slice(0,8)){const li=document.createElement("li");
   li.innerHTML=`${esc(h.title||h.url)} <small>${esc(hostOf(h.url))}</small>`;
   li.onclick=()=>navigate(activeTab(),h.url);ul.appendChild(li);}
- if(!state.history.length)ul.innerHTML="<li><small>まだ履歴がありません</small></li>";}
+ if(!state.history.length)ul.innerHTML="<li><small>まだ履歴がありません</small></li>";
+ loadHomeNews();}
 function tickClock(){const d=new Date();
  $("#clock-time").textContent=d.toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"});
  $("#clock-date").textContent=d.toLocaleDateString("ja-JP",{month:"long",day:"numeric",weekday:"long"});}
@@ -558,6 +560,85 @@ async function callAi(messages){const s=state.settings,c=new AbortController();
 async function runAi(){if(needInput())return;setResult("AIが生成しています…","AI");
  try{setResult(await callAi([{role:"user",content:buildPrompt($("#prompt-action").value)}]),"AI");}
  catch(e){setResult("AI実行に失敗しました："+e.message,"エラー");}}
+
+/* ニュース（Worker /news: Yahoo!ニュース＋BingニュースRSS） */
+let newsCache=null,newsAt=0;
+async function fetchNews(force=false){
+ if(!force&&newsCache&&Date.now()-newsAt<5*60*1000)return newsCache;
+ const base=(proxyBase()||DEFAULT_PROXY).replace(/\/$/,"");
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+ try{const r=await fetch(base+"/news",{signal:c.signal});
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  const d=await r.json();
+  if(!d.items?.length)throw new Error("ニュースを取得できませんでした");
+  newsCache=d;newsAt=Date.now();return d;
+ }finally{clearTimeout(t);}}
+const fmtTime=ts=>{if(!ts)return"";const d=new Date(ts);
+ return d.toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});};
+async function loadHomeNews(){
+ const ul=$("#news-list");if(!ul)return;
+ try{const d=await fetchNews();
+  if(activeTab()?.url!=="about:home")return;
+  ul.innerHTML="";
+  for(const n of d.items.slice(0,10)){const li=document.createElement("li");
+   li.innerHTML=`${esc(n.title)} <span class="nsrc">${esc(n.source||"")} ${esc(fmtTime(n.time))}</span>`;
+   li.onclick=()=>navigate(activeTab(),n.link);ul.appendChild(li);}
+  $("#news-note").textContent="取得元: "+(d.sources||"Yahoo!ニュース／Bingニュース")+"（押すとこの中で開きます）";
+ }catch(e){ul.innerHTML="<li><small>ニュースを取得できませんでした。少し待って開き直してください。</small></li>";}}
+/* ページ文脈 */
+function ctxOn(){return state.settings.ctxOn!==false;}
+function isHomeTab(){const t=activeTab();return !t||t.url==="about:home";}
+function updateContextBar(){
+ const bar=$("#ctx-bar");if(!bar)return;const t=activeTab();
+ const label=$("#ctx-label"),btn=$("#ctx-toggle");
+ btn.textContent=ctxOn()?"文脈ON":"文脈OFF";
+ if(isHomeTab())label.textContent="🏠 ホーム（ニュースと雑談）";
+ else label.textContent="📄 いま見ているページ: "+(t.title||titleOf(t.url))+"（"+hostOf(t.url)+"）";
+ const q=$("#quick-qs");q.innerHTML="";
+ const items=isHomeTab()
+  ?["今日のニュースは？","今日の話題は？","こんにちは","ヘルプ"]
+  :["要約して","要点は？","分かりやすく説明して","キーワードは？","関連を検索して"];
+ for(const s of items){const b=document.createElement("button");b.textContent=s;
+  b.onclick=()=>handleChat(s);q.appendChild(b);}}
+async function pageText(){
+ const t=activeTab();if(!t||t.url.startsWith("about:"))return null;
+ if(readerCache.has(t.url))return readerCache.get(t.url);
+ try{return await fetchReader(t.url);}catch{return null;}}
+function summarizeText(text,k=5){
+ const sents=splitSentences(String(text||"").replace(/[#>*`\-]{1,3}\s/g," "));
+ if(sents.length<=2)return sents.join("\n");
+ const freq=new Map(),grams=s=>{const g=[],c=s.replace(/[\s、。．.!?！？「」『』（）]/g,"");
+  for(let i=0;i<c.length-1;i++)g.push(c.slice(i,i+2));return g;};
+ sents.forEach(s=>grams(s).forEach(g=>freq.set(g,(freq.get(g)||0)+1)));
+ const scored=sents.map((s,i)=>{const g=grams(s);
+  let sc=g.reduce((n,x)=>n+(freq.get(x)||0),0)/Math.max(g.length,1);
+  if(i===0)sc*=1.4;if(/つまり|結論|重要|まとめ|ポイント/.test(s))sc*=1.5;
+  return{s,i,sc};});
+ const n=Math.max(1,Math.min(k,Math.round(sents.length/4)));
+ return [...scored].sort((a,b)=>b.sc-a.sc).slice(0,n).sort((a,b)=>a.i-b.i)
+  .map(p=>"・"+p.s).join("\n");}
+function keywordsOf(text){
+ const freq=new Map();
+ for(const m of String(text||"").matchAll(/[一-龠]{2,6}|[ァ-ヶー]{3,10}|[A-Za-z][A-Za-z0-9]{2,}/g)){
+  const w=m[0];if(/^(こと|もの|ため|これ|それ|あれ|する|ある|いる|なる|れる|です|ます)$/.test(w))continue;
+  freq.set(w,(freq.get(w)||0)+1);}
+ return [...freq.entries()].filter(([,c])=>c>=2).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([w])=>w);}
+function answerFromPage(q,text){
+ const sents=splitSentences(text);
+ const grams=s=>{const g=new Set(),c=s.replace(/[\s、。．.!?！？「」『』（）はがをにのへとでやもか？]/g,"");
+  for(let i=0;i<c.length-1;i++)g.add(c.slice(i,i+2));return g;};
+ const qg=grams(q);if(!qg.size)return null;
+ const scored=sents.map((s,i)=>{const g=grams(s);let hit=0;
+  qg.forEach(x=>{if(g.has(x))hit++;});return{s,i,hit};})
+  .filter(x=>x.hit>=2).sort((a,b)=>b.hit-a.hit).slice(0,3).sort((a,b)=>a.i-b.i);
+ if(!scored.length)return null;
+ return "ページ内の関連箇所だ。\n"+scored.map(x=>"・"+x.s).join("\n");}
+async function newsReply(reply){
+ try{const d=await fetchNews();
+  const items=d.items.slice(0,8);
+  pushChat("assistant","最近のニュースだ（取得元: "+(d.sources||"Yahoo!ニュース／Bingニュース")+"）。見出しを押すとこの中で開く。深掘りしたい話題を言ってくれてもいい。",
+   items.map(n=>({label:n.title+"（"+(n.source||"")+" "+fmtTime(n.time)+"）",url:n.link})));
+ }catch(e){reply("ニュースを取得できなかった（"+(e.message||e)+"）。少し待ってからもう一度聞いてくれ。");}}
 /* チャット */
 function setPanelTab(w){state.panelTab=w==="tools"?"tools":"chat";
  $("#panel-tab-chat").classList.toggle("on",state.panelTab==="chat");
@@ -567,16 +648,20 @@ function setPanelTab(w){state.panelTab=w==="tools"?"tools":"chat";
 function openChat(){togglePanel(true);setPanelTab("chat");setTimeout(()=>$("#chat-input").focus(),50);}
 function renderChat(){const w=$("#chat-messages");w.innerHTML="";
  const msgs=state.chat.length?state.chat.slice(-40):
-  [{role:"assistant",text:"承知した。検索・要約・計算・ブックマークまで指示できる。「ヘルプ」で一覧を出す。"}];
+  [{role:"assistant",text:"承知した。いま見ているページの内容に沿って話せる。ホームでは「今日のニュースは？」と聞いてくれ。「ヘルプ」で一覧を出す。"}];
  for(const m of msgs){const el=document.createElement("div");
   el.className="msg "+(m.role==="user"?"user":"assistant");
   el.innerHTML=`<div class="who">${m.role==="user"?"太田":"ハヤト"}</div>${esc(m.text)}`;
+  if(m.links?.length){const box=document.createElement("div");box.className="mlinks";
+   for(const l of m.links){const b=document.createElement("button");b.textContent=l.label;
+    b.onclick=()=>navigate(activeTab(),l.url);box.appendChild(b);}
+   el.appendChild(box);}
   w.appendChild(el);}
  w.scrollTop=w.scrollHeight;}
-function pushChat(role,text){state.chat.push({role,text:String(text),ts:Date.now()});
+function pushChat(role,text,links){state.chat.push({role,text:String(text),ts:Date.now(),...(links?{links}:{})});
  state.chat=state.chat.slice(-60);save();renderChat();}
 const CHAT_HELP=["できること:","・「〜を検索して」→この中で検索","・URLやサイト名→開く",
- "・「要約して」→現在のページを要約","・「リーダーで読む」","・「プロキシ設定」",
+ "・「要約して」「要点は？」→いま見ているページの内容で回答","・「今日のニュースは？」→最近のニュース（Yahoo!ニュース／Bingニュース）","・「リーダーで読む」","・「プロキシ設定」",
  "・「12*8+4」「3x+5=20」→計算","・「ブックマークして」","・「新しいタブ」「コマンド」",
  "・「ダークにして」「ライトにして」","・「翻訳して: 〜」",
  "APIキーを設定すると自由な質問にも答える。"].join("\n");
@@ -584,11 +669,33 @@ async function handleChat(text){const q=text.trim();if(!q)return;
  pushChat("user",q);const reply=t=>pushChat("assistant",t),tab=activeTab();let m;
  try{
   if(/^(ヘルプ|help|できること|使い方)$/i.test(q))return reply(CHAT_HELP);
+  if(/ニュース|今日の話題|最近の話題|何かあった/.test(q)&&!/(検索して|調べて)$/.test(q))
+   return newsReply(reply);
+  if(/^(こんにちは|こんばんは|おはよう|やあ|ども|ハロー|hello|hi)[！!。\s]*$/i.test(q)){
+   const h=new Date().getHours();
+   const g=h<11?"おはよう":h<18?"こんにちは":"こんばんは";
+   return reply(g+"、太田。"+(isHomeTab()?"「今日のニュースは？」で最近の見出しを出す。気になる話題があれば検索もする。":"いま見ているページについて聞いてくれ。要約・要点・説明ができる。"));}
+  if(/ありがとう|助かった|サンキュー/.test(q))return reply("承知した。また何かあれば指示してくれ。");
+  if(/^(元気|調子は|どうしてた)/.test(q))return reply("問題ない。任務に就いている。"+(isHomeTab()?"ニュースでも見るか？「今日のニュースは？」で出す。":"このページ、要約しようか？"));
+  if(/何時|今日は何日|日付/.test(q)){
+   const d=new Date();
+   return reply("いまは"+d.toLocaleString("ja-JP",{month:"long",day:"numeric",weekday:"long",hour:"2-digit",minute:"2-digit"})+"だ。");}
+
   if(m=q.match(/^(.+?)(を|について)?(検索して|調べて|ググって)$/)){
    openSearch(m[1].trim());return reply(`「${m[1].trim()}」を検索した。結果は左の画面だ。`);}
-  if(/^(このページを)?(要約して|要約)$/.test(q)){reply("本文を取得して要約する。少し待て。");
-   const e=await summarizePage();setPanelTab("chat");
-   return reply(e?"要約した。\n"+$("#assist-result").textContent:"本文を取得できなかった。コピーして貼ってくれれば要約する。");}
+  if(/^(このページを)?(要約して|要約|要点は？?|ポイントは？?|分かりやすく説明して|説明して|キーワードは？?|関連を検索して)$/.test(q)){
+   if(isHomeTab())return newsReply(reply);
+   if(/関連を検索/.test(q)){const kw=tab.title||titleOf(tab.url);
+    openSearch(kw);return reply("「"+kw+"」で関連を検索した（取得元はBing等）。");}
+   reply("本文を取得している。少し待て。");
+   const e=ctxOn()?await pageText():null;
+   state.chat=state.chat.filter(c=>c.text!=="本文を取得している。少し待て。");
+   if(!e)return reply("本文を取得できなかった。タイトルは「"+(tab.title||titleOf(tab.url))+"」（"+hostOf(tab.url)+"）だ。本文をコピーしてツールに貼るか、リーダーで読んでみてくれ。");
+   if(/キーワード/.test(q)){const kw=keywordsOf(e.text);
+    return reply(kw.length?"キーワード: "+kw.join("、"):"キーワードを抽出できなかった。");}
+   if(/分かりやすく|説明/.test(q))
+    return reply("「"+e.title+"」の内容だ。\n"+summarizeText(e.text,4)+"\n\n※本文からの抽出だ。詳しく聞きたい点を言ってくれれば、関連箇所を探す。");
+   return reply("要約した（「"+e.title+"」）。\n"+summarizeText(e.text,5)+"\n\n※抽出型のローカル要約だ。");}
   if(/プロキシ|サイト内で開|この中で開けるように/.test(q)){openProxySetup();
    return reply("プロキシは組み込み済みだ。表示を拒否するサイトも自動でこの中で開く。自分専用に変える場合だけ設定してくれ。");}
   if(/リーダー/.test(q)&&/(読|開|表示|して)/.test(q)){toggleReader(true);return reply("リーダーで本文を表示した。");}
@@ -612,9 +719,23 @@ async function handleChat(text){const q=text.trim();if(!q)return;
   if(m=q.match(/^(.+?)(を開いて|を見せて)$/)){handleInput(m[1].trim());return reply(`「${m[1].trim()}」を開いた。`);}
   if(state.settings.apiKey){reply("考えている…");
    const hist=state.chat.slice(-12).map(c=>({role:c.role==="user"?"user":"assistant",content:c.text}));
-   let ctx="";if(tab&&readerCache.has(tab.url))ctx="\n\n[現在のページ本文（抜粋）]\n"+readerCache.get(tab.url).text.slice(0,6000);
-   const ans=await callAi([{role:"system",content:"あなたはハヤト。簡潔で冷静、任務・報告中心の口調で日本語で答える。"+ctx},...hist]);
+   let ctx="";
+   if(ctxOn()&&!isHomeTab()){const e=await pageText();
+    ctx="\n\n[いま見ているページ]\nタイトル: "+(tab.title||titleOf(tab.url))+"\nURL: "+tab.url+
+     (e?"\n本文（抜粋）:\n"+e.text.slice(0,6000):"\n（本文は取得できなかった）");}
+   else if(ctxOn()&&isHomeTab()){try{const d=await fetchNews();
+     ctx="\n\n[最近のニュース見出し（取得元: "+(d.sources||"")+"）]\n"+
+      d.items.slice(0,10).map(n=>"- "+n.title+"（"+(n.source||"")+"）").join("\n");}catch{}}
+   const ans=await callAi([{role:"system",content:"あなたはハヤト。簡潔で冷静、任務・報告中心の口調で日本語で答える。文脈がある場合はそれに沿って答え、文脈に無いことは推測と明示する。"+ctx},...hist]);
    state.chat=state.chat.filter(c=>c.text!=="考えている…");return reply(ans);}
+  if(ctxOn()&&!isHomeTab()&&/[？?]|とは|なぜ|どう|何|いつ|どこ|誰|教えて/.test(q)){
+   const e=await pageText();
+   if(e){const a=answerFromPage(q,e.text);
+    if(a)return reply(a+"\n\n※本文からの抽出だ。自由な会話には設定でAPIキーを入れてくれ。");
+    return reply("ページ内に直接の答えが見当たらなかった。要点はこうだ。\n"+summarizeText(e.text,3));}
+   return reply("本文を取得できなかったので、このページの内容には答えられない。タイトルは「"+(tab.title||titleOf(tab.url))+"」だ。");}
+  if(isHomeTab()&&/[？?]|とは|なぜ|どう|教えて/.test(q))
+   return reply("その質問はローカルでは答えられない。「〜を検索して」と言ってくれればこの中で調べる。ニュースなら「今日のニュースは？」だ。自由な会話には設定でAPIキーを入れてくれ。");
   return reply("その指示はローカルでは処理できない。\n・検索は「〜を検索して」\n・計算は式をそのまま\n・一覧は「ヘルプ」\n自由な質問には設定でAPIキーを入れてくれ。");
  }catch(e){return reply("処理に失敗した："+(e.message||e));}}
 /* コマンドパレット */
@@ -793,6 +914,7 @@ function bindEvents(){
  $("#panel-tab-tools").onclick=()=>setPanelTab("tools");
  $("#chat-form").onsubmit=e=>{e.preventDefault();const v=$("#chat-input").value;
   $("#chat-input").value="";handleChat(v);};
+ $("#ctx-toggle").onclick=()=>{state.settings.ctxOn=!ctxOn();save();updateContextBar();toast(ctxOn()?"ページ文脈をONにした":"ページ文脈をOFFにした");};
  $("#chat-clear").onclick=()=>{state.chat=[];save();renderChat();};
  $("#home-search-form").onsubmit=e=>{e.preventDefault();handleInput($("#home-search").value);};
  $$(".qa [data-qa]").forEach(b=>b.onclick=()=>{

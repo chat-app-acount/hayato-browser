@@ -11,7 +11,7 @@
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 
 function corsHeaders(extra) {
   return Object.assign(
@@ -167,6 +167,35 @@ document.addEventListener("submit",function(e){
   }
 },true);
 window.open=function(u){if(u){go(u,true);return window;}return null;};
+/* SPAのAPI通信: 対象サイト宛てfetch/XHRはプロキシ経由にしてCORSで死なないようにする */
+function apiPx(u){try{var d=dest(u);var du=new URL(d),cu=new URL(CUR||location.href);
+ if(!/^https?:$/i.test(du.protocol))return null;
+ if(du.hostname!==cu.hostname)return null;
+ return BASE+"?url="+encodeURIComponent(d);}catch(e){return null;}}
+try{var origFetch=window.fetch.bind(window);
+ window.fetch=function(input,init){try{
+  var url=typeof input==="string"?input:(input&&input.url);
+  var p=url&&apiPx(url);
+  if(p){if(typeof input==="string")return origFetch(p,init);
+   return origFetch(new Request(p,input),init);}
+ }catch(e){}
+ return origFetch(input,init);};}catch(e){}
+try{var origOpen=XMLHttpRequest.prototype.open;
+ XMLHttpRequest.prototype.open=function(method,url){
+  var p=apiPx(url);var args=[method,p||url];
+  for(var i=2;i<arguments.length;i++)args.push(arguments[i]);
+  return origOpen.apply(this,args);};}catch(e){}
+/* SPAルーティング: 別オリジンURLのpushStateは例外になるため吸収して親へ通知 */
+try{["pushState","replaceState"].forEach(function(k){
+ var orig=history[k].bind(history);
+ history[k]=function(state,title,url){
+  if(url){try{var d=dest(url);CUR=d;nav();return orig(state,title);}catch(e){}}
+  return orig(state,title,url);};});}catch(e){}
+/* プロキシ配下でService Workerを登録させない（汚染・競合防止） */
+try{if(navigator.serviceWorker){
+ navigator.serviceWorker.register=function(){
+  return Promise.resolve({scope:location.href,unregister:function(){return Promise.resolve(true);},
+   addEventListener:function(){},removeEventListener:function(){}});};}}catch(e){}
 try{
   var origAssign=location.assign.bind(location);
   location.assign=function(u){origAssign(px(u));};
@@ -839,7 +868,7 @@ export function renderSearchPage(query, results, origin, sourceName) {
     `<input name="q" value="${eq}" autocomplete="off" aria-label="検索">` +
     `<button type="submit">検索</button></form></header><main>${body}` +
     (results && results.length
-      ? `<p class="note" title="検索結果の取得元: ${escapeHtml(sourceName || "")}">Hayato検索 — 結果を押すとこの中で開きます</p>` : "") +
+      ? `<p class="note">Hayato検索 — 結果を押すとこの中で開きます（取得元: ${escapeHtml(sourceName || "Bing等")}。Googleの検索結果ではありません）</p>` : "") +
     `</main><script>(function(){try{if(window.parent!==window)window.parent.postMessage(` +
     `{hayatoNav:${JSON.stringify(googleUrl)},title:document.title},"*");}catch(e){}` +
     `document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");` +
@@ -861,6 +890,27 @@ async function handleSearch(reqUrl) {
     { status: 200, headers });
 }
 
+export function blockedNoticeHtml(targetUrl, status, base) {
+  const host = (() => { try { return new URL(targetUrl).hostname; } catch { return targetUrl; } })();
+  const retry = base + "?url=" + encodeURIComponent(targetUrl);
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(host)} は開けませんでした</title>` +
+    `<style>:root{color-scheme:light dark}body{margin:0;font-family:-apple-system,"Hiragino Sans",sans-serif;` +
+    `display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;color:#202124;padding:20px;box-sizing:border-box}` +
+    `.c{max-width:460px;text-align:center}h1{font-size:20px}p{line-height:1.7;color:#5f6368}` +
+    `a,button{display:inline-block;margin:6px;padding:11px 20px;border-radius:24px;border:1px solid #dadce0;` +
+    `color:#1a73e8;text-decoration:none;font-size:15px;background:none;cursor:pointer}` +
+    `.pri{background:#1a73e8;color:#fff;border-color:#1a73e8}` +
+    `@media(prefers-color-scheme:dark){body{background:#202124;color:#e8eaed}p{color:#bdc1c6}a,button{border-color:#5f6368;color:#8ab4f8}.pri{color:#fff}}</style></head>` +
+    `<body><div class="c"><h1>🚫 ${escapeHtml(host)} はWeb版では開けませんでした</h1>` +
+    `<p>サイト側がプロキシ経由のアクセスを弾いています（HTTP ${status}）。` +
+    `Windows版アプリならそのまま開けます。本文だけならリーダーで読める場合があります。</p>` +
+    `<p><a class="pri" href="${escapeHtml(targetUrl)}" target="_blank" rel="noopener">外部で開く ↗</a>` +
+    `<button onclick="try{parent.postMessage({hayatoReader:true},'*')}catch(e){}">📖 リーダーで読む</button>` +
+    `<a href="${escapeHtml(retry)}">↻ もう一度試す</a></p></div>` +
+    `<script>try{if(window.parent!==window)window.parent.postMessage({hayatoNav:${JSON.stringify(String(targetUrl))},title:document.title},"*");}catch(e){}<\/script>` +
+    `</body></html>`;
+}
 async function handle(request) {
   const reqUrl = new URL(request.url);
   if (reqUrl.pathname === "/health") return textResponse("ok");
@@ -917,9 +967,29 @@ async function handle(request) {
   }
 
   let upstream;
+  const fetchUp = async (hdrs) => {
+    const i2 = { ...init, headers: hdrs };
+    try { i2.signal = AbortSignal.timeout(15000); } catch {}
+    return fetch(target.href, i2);
+  };
   try {
-    upstream = await fetch(target.href, init);
+    upstream = await fetchUp(headers);
+    // bot判定で弾かれたらモバイルUAで1回だけ再試行
+    if (request.method === "GET" && [403, 429, 503].includes(upstream.status) &&
+        (request.headers.get("Accept") || "").includes("text/html")) {
+      const h2 = new Headers(headers);
+      h2.set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) " +
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1");
+      try {
+        const retry = await fetchUp(h2);
+        if (retry.status < upstream.status || retry.ok) upstream = retry;
+      } catch {}
+    }
   } catch (e) {
+    if (request.method === "GET" && (request.headers.get("Accept") || "").includes("text/html")) {
+      return new Response(blockedNoticeHtml(target.href, 502, proxyBase(request.url)),
+        { status: 200, headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }) });
+    }
     return textResponse("対象サイトへ接続できませんでした: " + (e && e.message ? e.message : e), 502);
   }
 
@@ -931,6 +1001,25 @@ async function handle(request) {
   if (upstream.status === 304)
     return new Response(null, { status: 304, headers: outHeaders });
   if (type.includes("text/html") && request.method !== "HEAD") {
+    const wantsHtml = (request.headers.get("Accept") || "").includes("text/html");
+    // サイト側ブロック（403/429/5xx）は真っ白・素っ気ない画面でなく案内を出す
+    if (wantsHtml && request.method === "GET" &&
+        (upstream.status === 403 || upstream.status === 429 || upstream.status >= 500)) {
+      return new Response(blockedNoticeHtml(finalUrl, upstream.status, base),
+        { status: 200, headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }) });
+    }
+    // 小さいHTMLはブロック/キャプチャ画面の可能性があるため中身を確認
+    const clen = Number(upstream.headers.get("Content-Length") || 0);
+    if (wantsHtml && request.method === "GET" && clen > 0 && clen < 9000) {
+      const html = await upstream.text();
+      if (/captcha|are you a robot|access denied|アクセス制限|bot detection|verify you are human/i.test(html) ||
+          upstream.status === 202) {
+        return new Response(blockedNoticeHtml(finalUrl, upstream.status, base),
+          { status: 200, headers: corsHeaders({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }) });
+      }
+      outHeaders.set("Content-Type", "text/html; charset=utf-8");
+      return new Response(rewriteHtml(html, finalUrl, base), { status: upstream.status, headers: outHeaders });
+    }
     // ストリーミング書き換えが使えれば、全文を待たずに先頭から流す
     const streamed = streamRewriteHtml(
       new Response(upstream.body, { status: upstream.status, headers: outHeaders }), finalUrl, base);

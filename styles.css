@@ -35,7 +35,7 @@ body.panel-left #main{flex-direction:row-reverse}
 #content{flex:1;min-width:0;display:flex}
 .view{flex:1;min-width:0;overflow:auto}
 #web-view{display:flex;flex-direction:column;overflow:hidden}
-#page-frame{flex:1;width:100%;border:0;background:#fff}
+.page-frame,#page-frame{flex:1;width:100%;border:0;background:#fff;min-height:0}
 .home{max-width:680px;margin:0 auto;padding:7vh 18px 40px;text-align:center}
 #clock-time{font-size:56px;font-weight:700;line-height:1.1}
 #clock-date{color:var(--muted);margin-bottom:22px}

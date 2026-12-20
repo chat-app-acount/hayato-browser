@@ -1,5 +1,5 @@
 "use strict";
-/* Hayato Browser v2.6.2 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
+/* Hayato Browser v2.7.0 — Web / Windows(Electron) / iPad(Capacitor・PWA) */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -13,8 +13,13 @@ const ENGINES={
 const BLOCKERS=["google.com","google.co.jp","github.com","facebook.com","instagram.com","twitter.com","x.com","chatgpt.com","claude.ai","gemini.google.com","amazon.co.jp","amazon.com","netflix.com","line.me","notion.so","docs.google.com","drive.google.com","mail.google.com","accounts.google.com","apple.com","microsoft.com","live.com","yahoo.co.jp","search.yahoo.co.jp","rakuten.co.jp","duckduckgo.com","youtube.com","monica.im","deepl.com","translate.google.com","weathernews.jp"];
 /* プロキシ自体を弾くサイト（Web版では案内カード、デスクトップ/iPadアプリ版では直接開く） */
 const HARD_BLOCKED=["chatgpt.com","claude.ai","gemini.google.com","netflix.com","accounts.google.com",
- "mail.google.com","drive.google.com","docs.google.com","instagram.com","facebook.com",
- "x.com","twitter.com","linkedin.com","paypal.com","openai.com","auth.openai.com"];
+ "mail.google.com","drive.google.com","docs.google.com",
+ "linkedin.com","paypal.com","auth.openai.com"];
+/* 直接iframeで確実に表示できるサイトだけ直接表示。それ以外は全てプロキシ経由
+   （大半のサイトはX-Frame-Options/CSPで直接表示が真っ白になるため） */
+const DIRECT_OK=["wikipedia.org","wikimedia.org","example.com","example.org","example.net"];
+function directOk(url){try{const h=new URL(url).hostname.replace(/^www\./,"");
+ return DIRECT_OK.some(d=>h===d||h.endsWith("."+d));}catch{return false;}}
 const isElectronUA=()=>/Electron/i.test(navigator.userAgent||"")||!!window.hayatoDesktop;
 const capPlugin=()=>window.Capacitor?.Plugins?.HayatoWebView||null;
 const isCapacitor=()=>!!(window.Capacitor?.isNativePlatform?.()&&capPlugin());
@@ -109,7 +114,9 @@ function normalizeProxy(input){let v=String(input||"").trim();if(!v)return"";
 const proxyBase=()=>state.settings.proxyEnabled===false?"":(normalizeProxy(state.settings.proxyUrl)||DEFAULT_PROXY);
 const proxyUrlFor=url=>{const b=proxyBase();return b&&/^https?:/i.test(url||"")?b+"/?url="+encodeURIComponent(url):"";};
 function shouldProxy(tab,url){if(isNative()||!proxyBase()||!/^https?:/i.test(url||""))return false;
- if(tab?.proxyOff)return false;if(tab?.forceProxy)return true;return likelyBlocked(url);}
+ if(tab?.proxyOff)return false;if(tab?.forceProxy)return true;
+ if(searchQueryOf(url)!==null||youtubeBrowseUrl(url)||isEmbeddable(url))return false;
+ return !directOk(url);}
 async function testProxy(raw){const base=normalizeProxy(raw)||DEFAULT_PROXY;
  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
  try{const r=await fetch(base+"/health",{signal:c.signal}),tx=(await r.text()).trim();
@@ -123,7 +130,7 @@ async function saveProxyFrom(input,status){const raw=input.value.trim();
  try{const base=await testProxy(raw);
   state.settings.proxyUrl=raw?base:"";state.settings.proxyEnabled=true;save();syncSettings();
   status.textContent="接続できました ✓ 保存しました。サイトがこの中で開きます。";toast("🛰 プロキシを設定しました");
-  const t=activeTab();if(t&&!t.url.startsWith("about:")){$("#page-frame").dataset.cur="";showTab(t);}
+  const t=activeTab();if(t&&!t.url.startsWith("about:")){activeFrame().dataset.cur="";showTab(t);}
   return true;
  }catch(e){status.textContent="接続できませんでした："+(e.message||e);return false;}}
 /* 外観・パネル */
@@ -135,15 +142,18 @@ function applySettings(){const s=state.settings;
  $("#panel-mode-badge").textContent=s.apiKey?"AI接続可":"ローカル処理";
  $("#chat-mode-note").textContent=s.apiKey?"AI接続中：自由に質問できます":"「ヘルプ」でできることを表示";
  $("#ai-run").classList.toggle("hidden",!s.apiKey);}
-function togglePanel(force){state.settings.panelOpen=force!==undefined?force:!state.settings.panelOpen;save();applySettings();}
+let panelReady=false;
+function togglePanel(force){state.settings.panelOpen=force!==undefined?force:!state.settings.panelOpen;save();applySettings();
+ if(state.settings.panelOpen&&!panelReady){panelReady=true;renderChat();fillUnits();setPanelTab(state.panelTab||"chat");}}
 /* タブ・表示 */
 const activeTab=()=>state.tabs.find(t=>t.id===state.activeTabId)||state.tabs[0];
-window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=$("#page-frame");
- if(e.source&&frame.contentWindow&&e.source!==frame.contentWindow)return;
+window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=activeFrame();
+ if(e.source&&![...framePool.values()].some(f=>f.contentWindow===e.source))return;
+ if(d.hayatoReader){toggleReader(true);return;}
  if(typeof d.hayatoNavigate==="string"){try{const u=new URL(d.hayatoNavigate);
    if(!/^https?:$/.test(u.protocol))return;
    const wasProxied=(frame.dataset.cur||"").startsWith(proxyBase()||"\0");
-   const keepProxy=!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)&&(wasProxied||likelyBlocked(u.href));
+   const keepProxy=!isEmbeddable(u.href)&&!youtubeBrowseUrl(u.href)&&(wasProxied||!directOk(u.href));
    if(d.newTab){const nt=newTab(u.href);nt.forceProxy=keepProxy;nt.proxyOff=false;save();showTab(nt);}
    else{const t=activeTab();if(!t)return;t.forceProxy=keepProxy;t.proxyOff=false;navigate(t,u.href);}
   }catch(_){}return;}
@@ -156,11 +166,12 @@ window.addEventListener("message",e=>{const d=e.data;if(!d)return;const frame=$(
    if(t.history[t.hIndex]!==u.href){t.history=t.history.slice(0,t.hIndex+1);t.history.push(u.href);t.hIndex++;}
    $("#address-bar").value=u.href;save();renderTabs();updateStar();
    $("#back-btn").disabled=t.hIndex<=0;$("#forward-btn").disabled=t.hIndex>=t.history.length-1;}
-  frame.dataset.cur=frameSrcFor(t,u.href).src;
+  frameFor(t).dataset.cur=frameSrcFor(t,u.href).src;
  }catch(_){}});
 function newTab(url="about:home",act=true){const t={id:uid(),url,history:[url],hIndex:0};
  state.tabs.push(t);if(act)state.activeTabId=t.id;save();renderTabs();if(act)showTab(t);return t;}
 function closeTab(id){const i=state.tabs.findIndex(t=>t.id===id);if(i<0)return;
+ const f=framePool.get(id);if(f){f.remove();framePool.delete(id);}
  state.tabs.splice(i,1);
  if(!state.tabs.length){newTab();return;}
  if(state.activeTabId===id)state.activeTabId=state.tabs[Math.min(i,state.tabs.length-1)].id;
@@ -215,10 +226,10 @@ function hideFail(){$("#fail-card")?.classList.add("hidden");clearTimeout(failTi
 function showFail(msg){endLoad();const c=$("#fail-card");if(!c)return;
  if(msg)$("#fail-desc").textContent=msg;
  c.classList.remove("hidden");
- $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");}
+ hideAllFrames();$("#page-webview")?.classList.add("hidden");}
 function showBlocked(tab,url,hard){hideFail();
  $("#blocked-card").classList.remove("hidden");
- $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ hideAllFrames();$("#page-webview")?.classList.add("hidden");
  $("#proxy-bar").classList.add("hidden");endLoad();
  $("#blocked-title").textContent=hard?`${hostOf(url)} はWeb版では開けません`:"このサイトはそのまま表示できません";
  $("#blocked-desc").textContent=hard
@@ -227,30 +238,62 @@ function showBlocked(tab,url,hard){hideFail();
  $("#blocked-desktop").classList.toggle("hidden",!hard);
  $("#blocked-dl-note")?.classList.toggle("hidden",!hard);
  $("#blocked-proxy").textContent=hard?"🛰 それでもプロキシで試す":"🛰 プロキシで開く";}
+/* タブごとにiframeを保持（最大3枚）。タブ切替で再読み込みしない */
+const framePool=new Map();
+function frameFor(tab){
+ let f=framePool.get(tab.id);
+ if(!f){f=document.createElement("iframe");f.className="page-frame";f.title="Webページ";
+  f.setAttribute("allow","autoplay; encrypted-media; picture-in-picture; fullscreen");
+  f.setAttribute("sandbox","allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation");
+  f.setAttribute("referrerpolicy","no-referrer-when-downgrade");f.allowFullscreen=true;
+  f.dataset.cur="";f.dataset.tabId=tab.id;
+  f.addEventListener("load",()=>{f.dataset.loaded="1";
+   if(activeTab()?.id===tab.id){endLoad();clearTimeout(failTimer);}});
+  $("#web-view").appendChild(f);framePool.set(tab.id,f);
+  if(framePool.size>3){for(const [id,of] of framePool){
+   if(id!==tab.id&&id!==state.activeTabId){of.remove();framePool.delete(id);break;}}}}
+ return f;}
+function activeFrame(){const t=activeTab();
+ return (!isNative()&&t&&framePool.get(t.id))||$("#page-frame");}
+function hideAllFrames(){for(const f of framePool.values())f.classList.add("hidden");
+ $("#page-frame")?.classList.add("hidden");}
 function loadPage(tab,url){hideFail();
  const{src,blocked,useP,useSearch,useEmbed,useYt}=frameSrcFor(tab,url);
- if(!isNative()&&hardBlocked(url)&&!tab.tryHard){showBlocked(tab,url,true);return;}
- if(blocked&&!useP&&!useEmbed&&!isNative()){showBlocked(tab,url,false);return;}
+ if(!isNative()&&hardBlocked(url)&&!tab.tryHard){hideAllFrames();showBlocked(tab,url,true);return;}
+ if(blocked&&!useP&&!useEmbed&&!isNative()){hideAllFrames();showBlocked(tab,url,false);return;}
  $("#blocked-card").classList.add("hidden");
  $("#proxy-bar").classList.toggle("hidden",!useP);
  $("#proxy-bar-label").textContent=useYt?"▶ YouTube — 動画を押すとこの中で再生":useSearch?"🔎 検索結果 — サイトを押すとこの中で開きます":"🛰 プロキシ表示中";
- if(isCapacitor()){ // iPadアプリ: ネイティブWKWebViewを重ねて表示（直接接続）
-  $("#page-frame").classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ if(isCapacitor()){
+  hideAllFrames();$("#page-webview")?.classList.add("hidden");
   const r=$("#content").getBoundingClientRect();
   startLoad();
   capPlugin().show({url:src,x:r.x,y:r.y,width:r.width,height:r.height}).catch(()=>showFail());
   tab._nativeSrc=src;return;}
- const view=pageView(),other=isElectronUA()?$("#page-frame"):$("#page-webview");
- other?.classList.add("hidden");view.classList.remove("hidden");
- if(view.dataset.cur!==src){view.dataset.cur=src;startLoad();
-  view.setAttribute("src",src);try{view.src=src;}catch{}
+ if(isElectronUA()){const view=$("#page-webview");hideAllFrames();
+  view.classList.remove("hidden");
+  if(view.dataset.cur!==src){view.dataset.cur=src;startLoad();
+   view.setAttribute("src",src);try{view.src=src;}catch{}}
+  return;}
+ const view=frameFor(tab);
+ for(const [id,f] of framePool)f.classList.toggle("hidden",id!==tab.id);
+ $("#page-frame")?.classList.add("hidden");$("#page-webview")?.classList.add("hidden");
+ if(view.dataset.cur!==src){view.dataset.cur=src;view.dataset.loaded="";startLoad();
+  view.src=src;
   clearTimeout(failTimer);
-  if(!isNative())failTimer=setTimeout(()=>{ // 真っ白のまま固まったら案内を出す
-   if(activeTab()===tab&&tab.viewMode==="web"&&!$("#load-bar").classList.contains("done"))
-    showFail("読み込みに時間がかかっています。サイト側の制限かもしれません。");
-  },25000);}}
+  const started=Date.now();
+  const check=()=>{if(activeTab()!==tab||tab.viewMode!=="web")return;
+   if(view.dataset.loaded)return;
+   const waited=Date.now()-started;
+   if(!useP&&proxyBase()&&waited>=9000&&!tab._autoProxied){
+    tab._autoProxied=true;tab.forceProxy=true;tab.proxyOff=false;
+    toast("🛰 表示できないためプロキシ経由に切り替えました");
+    view.dataset.cur="";loadPage(tab,url);return;}
+   if(waited>=22000){showFail("読み込みに時間がかかっています。サイト側の制限かもしれません。");return;}
+   failTimer=setTimeout(check,3000);};
+  failTimer=setTimeout(check,9000);}}
 function navigate(tab,url,push=true){if(!tab||!url)return;
- hideSuggest();hideFail();if(tab.url!==url)tab.tryHard=false;
+ hideSuggest();hideFail();if(tab.url!==url){tab.tryHard=false;tab._autoProxied=false;}
  tab.viewMode="web";
  if(isEmbeddable(url)||youtubeBrowseUrl(url))tab.forceProxy=false; // YouTube等は高速経路を優先
  if(push&&tab.url!==url){tab.history=tab.history.slice(0,tab.hIndex+1);tab.history.push(url);tab.hIndex++;}
@@ -281,7 +324,7 @@ const goForward=()=>{const t=activeTab();if(!t)return;
 function reloadPage(){const t=activeTab();if(!t)return;hideFail();
  if(isElectronUA()&&t.viewMode==="web"){try{$("#page-webview").reload();startLoad();return;}catch{}}
  if(isCapacitor()&&t.viewMode==="web"){capPlugin().reload().catch(()=>{});startLoad();return;}
- pageView().dataset.cur="";showTab(t);}
+ activeFrame().dataset.cur="";showTab(t);}
 const openExternal=url=>{if(!url||!/^https?:/i.test(url))return;
  if(window.hayatoDesktop?.openExternal)window.hayatoDesktop.openExternal(url);
  else window.open(url,"_blank","noopener");};
@@ -642,11 +685,11 @@ function bindSettings(){const s=()=>state.settings;
  $("#set-search-engine").onchange=e=>{s().searchEngine=e.target.value;save();toast("検索エンジンを変更しました");};
  $("#set-panel-side").onchange=e=>{s().panelSide=e.target.value;save();applySettings();};
  $("#set-proxy-enabled").onchange=e=>{s().proxyEnabled=e.target.checked;save();syncSettings();
-  const t=activeTab();if(t){$("#page-frame").dataset.cur="";showTab(t);}};
+  const t=activeTab();if(t){activeFrame().dataset.cur="";showTab(t);}};
  $("#proxy-save").onclick=async()=>{const v=$("#set-proxy-url").value.trim();
   if(!v){s().proxyUrl="";s().proxyEnabled=true;save();syncSettings();
    $("#proxy-status").textContent="組み込みプロキシに戻しました。";
-   const t=activeTab();if(t){$("#page-frame").dataset.cur="";showTab(t);}return;}
+   const t=activeTab();if(t){activeFrame().dataset.cur="";showTab(t);}return;}
   await saveProxyFrom($("#set-proxy-url"),$("#proxy-status"));};
  $("#proxy-test").onclick=async()=>{$("#proxy-status").textContent="接続テスト中…";
   try{await testProxy($("#set-proxy-url").value);$("#proxy-status").textContent="接続できました ✓";}
@@ -703,16 +746,16 @@ function bindEvents(){
   if(isNative()){toast("アプリ版は直接接続なのでプロキシは不要です");return;}
   if(!proxyBase()){state.settings.proxyEnabled=true;save();syncSettings();}
   const on=shouldProxy(t,t.url);
-  t.forceProxy=!on;t.proxyOff=on;save();$("#page-frame").dataset.cur="";showTab(t);
+  t.forceProxy=!on;t.proxyOff=on;save();activeFrame().dataset.cur="";showTab(t);
   toast(on?"プロキシを切りました":"🛰 プロキシ表示にしました");};
  $("#proxy-off").onclick=()=>$("#proxy-btn").click();
  $("#proxy-reader").onclick=()=>toggleReader(true);
  $("#proxy-external").onclick=()=>openExternal(activeTab()?.url);
  $("#blocked-proxy").onclick=()=>{const t=activeTab();if(!t)return;
   state.settings.proxyEnabled=true;t.proxyOff=false;t.forceProxy=true;t.tryHard=true;save();
-  $("#page-frame").dataset.cur="";showTab(t);};
+  activeFrame().dataset.cur="";showTab(t);};
  $("#fail-retry").onclick=()=>{hideFail();const t=activeTab();if(!t)return;
-  pageView().dataset.cur="";showTab(t);};
+  activeFrame().dataset.cur="";showTab(t);};
  $("#fail-external").onclick=()=>openExternal(activeTab()?.url);
  $("#fail-reader").onclick=()=>{hideFail();toggleReader(true);};
  $("#ipad-how-btn").onclick=()=>{$("#settings-overlay").classList.add("hidden");
@@ -900,13 +943,13 @@ function init(){
   if(t.viewMode!=="reader")t.viewMode="web";}
  if(!state.tabs.length)state.tabs=[{id:uid(),url:"about:home",history:["about:home"],hIndex:0}];
  if(!state.tabs.some(t=>t.id===state.activeTabId))state.activeTabId=state.tabs[0].id;
- applySettings();bindEvents();bindSettings();fillUnits();bindFind();bindNative();
- $("#page-frame").addEventListener("load",()=>{endLoad();clearTimeout(failTimer);});
+ if(matchMedia("(pointer:coarse)").matches&&innerWidth<=1180)state.settings.panelOpen=false;
+ applySettings();bindEvents();bindSettings();bindFind();bindNative();
+ if(state.settings.panelOpen){renderChat();setPanelTab(state.panelTab||"chat");}
  try{const pb=proxyBase();if(pb){const l=document.createElement("link");
   l.rel="preconnect";l.href=new URL(pb).origin;document.head.appendChild(l);}}catch{}
- renderTabs();renderBookmarkBar();renderChat();setPanelTab(state.panelTab||"chat");
+ renderTabs();renderBookmarkBar();
  tickClock();setInterval(tickClock,20000);
- const frame=$("#page-frame");frame.dataset.cur="";frame.removeAttribute("src");
  const wv=$("#page-webview");if(wv)wv.dataset.cur="";
  showTab(activeTab());
  if("serviceWorker" in navigator&&location.protocol.startsWith("http")&&!isNative())

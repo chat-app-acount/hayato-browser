@@ -21,11 +21,11 @@ public class HayatoWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
         CAPPluginMethod(name: "find", returnType: CAPPluginReturnPromise),
     ]
 
-    private var webView: WKWebView?
+    private var ownWebView: WKWebView?
     private var currentURL: String = ""
 
     private func ensureWebView() -> WKWebView? {
-        if let webView = webView { return webView }
+        if let ownWebView = ownWebView { return ownWebView }
         guard let host = bridge?.viewController?.view else { return nil }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default() // ログインCookieを保持
@@ -37,12 +37,12 @@ public class HayatoWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
         wv.allowsBackForwardNavigationGestures = true
         wv.isHidden = true
         host.addSubview(wv)
-        webView = wv
+        ownWebView = wv
         return wv
     }
 
     private func applyFrame(_ call: CAPPluginCall) {
-        guard let wv = webView else { return }
+        guard let wv = ownWebView else { return }
         let x = call.getDouble("x") ?? 0
         let y = call.getDouble("y") ?? 0
         let width = call.getDouble("width") ?? Double(wv.superview?.bounds.width ?? 0)
@@ -70,7 +70,7 @@ public class HayatoWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
 
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            self.webView?.isHidden = true
+            self.ownWebView?.isHidden = true
             call.resolve()
         }
     }
@@ -84,21 +84,21 @@ public class HayatoWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
 
     @objc func goBack(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            if self.webView?.canGoBack == true { self.webView?.goBack() }
+            if self.ownWebView?.canGoBack == true { self.ownWebView?.goBack() }
             call.resolve()
         }
     }
 
     @objc func goForward(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            if self.webView?.canGoForward == true { self.webView?.goForward() }
+            if self.ownWebView?.canGoForward == true { self.ownWebView?.goForward() }
             call.resolve()
         }
     }
 
     @objc func reload(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            self.webView?.reload()
+            self.ownWebView?.reload()
             call.resolve()
         }
     }
@@ -108,7 +108,7 @@ public class HayatoWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
         let forward = call.getBool("forward") ?? true
         DispatchQueue.main.async {
             let js = "window.find(\(Self.jsString(query)), false, \(forward ? "false" : "true"), true, false, true, false)"
-            self.webView?.evaluateJavaScript(js) { _, _ in call.resolve() }
+            self.ownWebView?.evaluateJavaScript(js) { _, _ in call.resolve() }
         }
     }
 
